@@ -68,7 +68,7 @@ export class MapView {
     };
     btn("−", "Zoom out", () => this.setZoom(this.zoom / 1.25));
     btn("+", "Zoom in", () => this.setZoom(this.zoom * 1.25));
-    btn("⌖", "Center on me", () => (this.offset = { x: 0, y: 0 }));
+    btn("⌖", "Center on me", () => this.recenter());
     this.pencil = btn("✎", "Edit areas", () => this.setEditing(!this.editing));
 
     this.panel = new EditPanel(app, this);
@@ -77,6 +77,11 @@ export class MapView {
     this.bindInput();
     app.onChange(() => (this.status.textContent = app.status));
     requestAnimationFrame(this.frame);
+  }
+
+  /** Drop any manual pan and follow my avatar again. */
+  recenter() {
+    this.offset = { x: 0, y: 0 };
   }
 
   setOpen(open: boolean) {
@@ -473,7 +478,7 @@ function hexAlpha(hex: string, a: number) {
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-function isDarkTheme() {
+export function isDarkTheme() {
   const bg = getComputedStyle(document.body).backgroundColor;
   const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(bg);
   if (!m) return window.matchMedia("(prefers-color-scheme: dark)").matches;

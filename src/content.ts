@@ -9,6 +9,7 @@ import { connect } from "./slack/api";
 import { HuddleBar } from "./ui/huddle-bar";
 import { Sidebar } from "./ui/sidebar";
 import { injectStyles } from "./ui/styles";
+import { PeoplePanel } from "./ui/people";
 import { MapView } from "./ui/view";
 
 const log = (...args: unknown[]) => console.info("[virtual-space]", ...args);
@@ -62,9 +63,15 @@ async function main() {
 
   const root = document.createElement("div");
   root.className = "vs-view";
-  document.body.append(root);
+  const peopleRoot = document.createElement("div");
+  peopleRoot.className = "vs-people";
+  document.body.append(root, peopleRoot);
   let view: MapView | null = null;
-  new Sidebar(root, (open) => view?.setOpen(open));
+  let people: PeoplePanel | null = null;
+  new Sidebar(root, peopleRoot, (open) => {
+    view?.setOpen(open);
+    people?.setOpen(open);
+  });
   showMessage(root, "Connecting to Slack…");
   log("map item mounted");
 
@@ -74,6 +81,13 @@ async function main() {
     log("connected as", userId, "team", api.teamId);
     const instance = new App(api, userId);
     view = new MapView(instance, root);
+    people = new PeoplePanel(instance, peopleRoot, (user) => {
+      const tile = instance.motions.get(user)?.tile;
+      if (!tile) return;
+      view?.recenter();
+      if (user !== instance.me) instance.walkTo({ x: tile.x + 1, y: tile.y });
+    });
+    people.setOpen(root.classList.contains("vs-open"));
     new HuddleBar(instance);
     app = instance;
     for (const e of early.splice(0)) instance.handle(e);

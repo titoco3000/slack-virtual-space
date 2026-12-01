@@ -17,7 +17,7 @@ export const CSS = `
 
 .vs-view {
   position: fixed; z-index: 9000; overflow: hidden; display: none;
-  background: var(--vs-floor); border-radius: 8px 0 0 0;
+  background: var(--vs-floor);
   font: 14px/1.4 Lato, "Helvetica Neue", sans-serif; color: var(--vs-text);
   --vs-floor: #f5f2ea; --vs-grid: #e6e0d2; --vs-text: #1d1c1d; --vs-panel: #fff;
   --vs-border: rgba(29,28,29,.13); --vs-muted: #616061; --vs-accent: #1264a3;
@@ -27,6 +27,44 @@ export const CSS = `
   --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
 }
 .vs-view.vs-open { display: block; }
+
+/* Map sidebar over Slack's sidebar panel. Shares the map's theme variables. */
+.vs-people {
+  position: fixed; z-index: 9000; overflow: hidden; display: none; flex-direction: column;
+  background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box;
+  font: 15px/1.4 Lato, "Helvetica Neue", sans-serif;
+  --vs-panel: #fff; --vs-text: #1d1c1d; --vs-border: rgba(29,28,29,.13); --vs-muted: #616061;
+  --vs-hover: rgba(29,28,29,.06);
+}
+.vs-people.vs-dark {
+  --vs-panel: #1a1d21; --vs-text: #d1d2d3; --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad;
+  --vs-hover: rgba(232,232,232,.06);
+}
+.vs-people.vs-open { display: flex; }
+.vs-people-header { font-weight: 900; font-size: 18px; padding: 14px 16px 8px; }
+.vs-people input {
+  margin: 0 16px 8px; padding: 6px 10px; border-radius: 6px; font: inherit; font-size: 14px;
+  border: 1px solid var(--vs-border); background: transparent; color: inherit;
+}
+.vs-people ul { list-style: none; margin: 0; padding: 0 8px 8px; overflow: auto; flex: 1; }
+.vs-people li {
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; cursor: pointer;
+}
+.vs-people li:hover { background: var(--vs-hover); }
+.vs-people li.vs-away { opacity: .6; }
+.vs-people li.vs-empty { color: var(--vs-muted); cursor: default; }
+.vs-person-face {
+  position: relative; flex: none; width: 36px; height: 36px; border-radius: 8px;
+  background: #888 center/cover;
+}
+.vs-person-face i {
+  position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid var(--vs-panel); background: var(--vs-panel); box-shadow: inset 0 0 0 1.5px var(--vs-muted);
+}
+.vs-person-face i.vs-on { background: #2bac76; box-shadow: none; }
+.vs-person-text { display: flex; flex-direction: column; min-width: 0; }
+.vs-person-text b, .vs-person-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-person-text small { color: var(--vs-muted); font-size: 13px; }
 .vs-view canvas.vs-main { display: block; width: 100%; height: 100%; outline: none; }
 .vs-view canvas.vs-main.vs-edit { cursor: crosshair; }
 
