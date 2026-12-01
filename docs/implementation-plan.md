@@ -19,10 +19,10 @@ First implementation is in `src/`. Not yet run against a live workspace.
   second "device" in the meeting.
 - **No pool channels.** Proximity and personal-area huddles happen in DMs (section 7). The only
   channel the map creates is `#virtual-space`.
-- **Placeholders** (need the recordings in [recording.md](recording.md)):
-  `SlackApi.inviteToHuddle` throws `NotRecordedError`, so a third person can't yet join a DM
-  huddle; `acceptHuddleInvite` guesses `rooms.join`; the incoming invite event name is guessed
-  as `huddle_invite`.
+- **Third person in a DM huddle:** knocks (`huddles.knock`); the host's extension approves
+  knocks from people standing in the zone (`huddles.knockResponse`). Rings (`huddle_invite`)
+  carry Chime credentials, used directly after `rooms.inviteResponse joining_soon`. Recorded
+  2026-12-01T20-13; see [huddles.md](huddles.md).
 - Unverified assumptions to check first in a live test: token in `localConfig_v2`,
   `conversations.join`, `conversations.open` and `chat.delete` params, `is_member` in
   `channels/search` results, `message_deleted` event shape, tab rail selectors, and whether
@@ -190,18 +190,18 @@ the zone belongs to someone else's conversation and is ignored.
 1. **Channel area:** if the channel has a huddle, join it (`rooms.join`). Otherwise, if another
    (non-busy) user is in the area, `rooms.join` starts it; if two race, the second just joins.
 2. **Personal area or proximity group, huddle exists:** join it. In a DM you're a member of,
-   `rooms.join` works; otherwise it fails until a participant invites you, so the client
-   retries every 3 s.
-3. **Huddle exists and I'm its host** (lowest user ID among participants): invite zone members
-   who aren't in it, at most every 20 s per person. *Placeholder until recorded.*
+   `rooms.join` works. Otherwise the client knocks (at most every 20 s) and joins with the
+   credentials in the `knock_status: "accepted"` event. A ring for the huddle is used the same way.
+3. **Huddle exists and I'm its host** (lowest user ID among participants): approve knocks from
+   users standing in my zone. Other knocks are left to Slack's own UI.
 4. **No huddle yet:** the lowest user ID among the free zone members opens the DM with the
    second lowest (`conversations.open`) and starts a huddle there. Starting a DM huddle rings
    the other person (`pending_invitees` in the recording); their extension sees the `@D…`
    suffix and joins with `rooms.join`.
-5. **Busy users** (`@busy`: in a normal Slack huddle) are never rung or invited, and a user in
+5. **Busy users** (`@busy`: in a normal Slack huddle) are never rung, and a user in
    such a huddle is never moved by the map.
 6. **Leaving:** on leaving the zone, leave. The huddle lives on in the DM for whoever stays.
-7. **Groups merging:** join the biggest zone huddle; its host invites the rest.
+7. **Groups merging:** join the biggest zone huddle (knocking if needed).
 8. **Manual Leave** suppresses auto-join until the user changes zone. Zone changes are
    debounced by 500 ms.
 
@@ -252,8 +252,8 @@ With 2 accounts:
 5. A channel area already has a huddle started from normal Slack: entering joins it.
 6. B is in a normal Slack huddle (`@busy`): A walking up to B does nothing.
 
-Needs 3 accounts and the invite recording:
-7. C walks up to A and B: A invites C, C joins.
+Needs 3 accounts:
+7. C walks up to A and B: C knocks, A approves, C joins.
 8. Two pairs in separate huddles merge: everyone ends up in the bigger one.
 
 ## 9. Future: items (R9)
@@ -277,5 +277,4 @@ Needs 3 accounts and the invite recording:
 | Concurrent edits to areas | Newest-wins and first-come rules above, clients converge from the same message log |
 | "A huddle started" messages in DMs | Expected; one per huddle, in the DM of the two people who started it |
 | Invites and DM rings also ring Slack desktop/mobile | Only the extension tab auto-accepts; other devices will buzz |
-| Invite API not recorded | Placeholder; 3+ person DM huddles wait for the recording |
 | Slack ToS (automating the web client) | Internal use in own workspace only; not published on the Chrome Web Store |

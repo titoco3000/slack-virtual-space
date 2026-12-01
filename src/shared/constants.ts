@@ -15,8 +15,8 @@ export const PROXIMITY_LEAVE = 4;
 export const ZONE_DEBOUNCE_MS = 500;
 /** Retry joining a huddle we may not be invited to yet. */
 export const JOIN_RETRY_MS = 3000;
-/** Don't invite the same person to the same huddle more often than this. */
-export const INVITE_RETRY_MS = 20_000;
+/** Don't knock on the same huddle more often than this. */
+export const KNOCK_RETRY_MS = 20_000;
 
 /** Keyboard walking speed. */
 export const STEPS_PER_SECOND = 8;

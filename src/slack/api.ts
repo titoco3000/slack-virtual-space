@@ -4,13 +4,6 @@
  * Shapes come from the recordings in docs/http-api.md.
  */
 
-/** A call we know exists but haven't recorded yet. See docs/recording.md, "Still to record". */
-export class NotRecordedError extends Error {
-  constructor(readonly what: string) {
-    super(`${what} is not implemented yet (needs a recording)`);
-  }
-}
-
 export class SlackApiError extends Error {
   constructor(
     readonly method: string,
@@ -42,7 +35,7 @@ export interface SlackUser {
   color?: string;
   deleted?: boolean;
   is_bot?: boolean;
-  profile?: { display_name?: string; real_name?: string; image_48?: string; image_72?: string };
+  profile?: { display_name?: string; real_name?: string; image_48?: string; image_72?: string; image_original?: string };
 }
 
 export interface HuddleInfo {
@@ -51,9 +44,15 @@ export interface HuddleInfo {
   active_members: string[];
 }
 
+/** Chime meeting + attendee, as Slack hands them out (rooms.join, huddle_invite, knock accepted). */
+export interface FreeWilly {
+  meeting: unknown;
+  attendee: unknown;
+}
+
 /** `rooms.join` response: a Chime meeting + attendee in `call.free_willy`. */
 export interface RoomsJoinResponse {
-  call: { call_id: string; free_willy: { meeting: unknown; attendee: unknown } };
+  call: { call_id: string; free_willy: FreeWilly };
   huddle: { id: string; channels: string[]; huddle_link: string };
 }
 
@@ -209,21 +208,22 @@ export class SlackApi {
   }
 
   /**
-   * PLACEHOLDER: invite users to the huddle I'm in.
-   * Needs recording 1 (send an invite from inside a huddle). Until then, people who walk up to a
-   * DM huddle they're not a member of can't get in.
+   * Ask to join a huddle we can't join directly. The host's client gets `room_update` with
+   * `knocking_users`; on approval we get `room_update` with `knock_status: "accepted"` and our
+   * Chime credentials in `free_willy`. Recorded 2026-12-01T20-13.
    */
-  async inviteToHuddle(_roomId: string, _channel: string, _users: string[]): Promise<void> {
-    throw new NotRecordedError("Inviting to a huddle");
+  async knock(channel: string): Promise<{ is_huddle_active?: boolean }> {
+    return this.call("huddles.knock", { channel_id: channel });
   }
 
-  /**
-   * PLACEHOLDER: accept a huddle invite. Needs recording 2 (accept an invite).
-   * Best guess until then: once invited, rooms.join on the huddle's channel lets us in, which is
-   * what the join retry in the app does anyway.
-   */
-  acceptHuddleInvite(channel: string): Promise<RoomsJoinResponse> {
-    return this.roomsJoin(channel);
+  /** Host side: accept or decline a knock. */
+  async answerKnock(huddleId: string, user: string, accept: boolean): Promise<void> {
+    await this.call("huddles.knockResponse", { response: accept ? "accept" : "decline", user_id: user, huddle_id: huddleId });
+  }
+
+  /** Answer a `huddle_invite` ring. The client sends "joining_soon" right before joining. */
+  async answerInvite(channel: string, roomId: string, response: "joining_soon" | "decline"): Promise<void> {
+    await this.call("rooms.inviteResponse", { response, channel_id: channel, room_id: roomId });
   }
 
   /** Start or join the huddle in a channel. Media is up to the caller (Chime). */

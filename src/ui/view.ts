@@ -49,6 +49,7 @@ export class MapView {
     private readonly app: App,
     readonly root: HTMLElement,
   ) {
+    this.canvas.className = "vs-main";
     this.canvas.tabIndex = 0;
     this.minimap.className = "vs-minimap";
     this.minimap.width = this.minimap.height = 160;

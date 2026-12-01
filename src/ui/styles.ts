@@ -27,8 +27,8 @@ export const CSS = `
   --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
 }
 .vs-view.vs-open { display: block; }
-.vs-view canvas { display: block; width: 100%; height: 100%; outline: none; }
-.vs-view canvas.vs-edit { cursor: crosshair; }
+.vs-view canvas.vs-main { display: block; width: 100%; height: 100%; outline: none; }
+.vs-view canvas.vs-main.vs-edit { cursor: crosshair; }
 
 .vs-toolbar {
   position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; align-items: center;
@@ -63,7 +63,7 @@ export const CSS = `
 .vs-editbar li:hover { background: var(--vs-accent); color: #fff; }
 .vs-editbar .vs-row { display: flex; gap: 6px; flex-wrap: wrap; }
 
-.vs-minimap {
+.vs-view canvas.vs-minimap {
   position: absolute; right: 12px; bottom: 12px; width: 160px; height: 160px;
   border: 1px solid var(--vs-border); border-radius: 6px; background: var(--vs-panel); cursor: pointer;
 }

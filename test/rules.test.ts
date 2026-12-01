@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluate, proximityGroup, type ActiveHuddle, type RulesInput } from "../src/huddle/rules";
+import { evaluate, hostOf, proximityGroup, type ActiveHuddle, type RulesInput } from "../src/huddle/rules";
 import type { Area } from "../src/state/store";
 
 const areas: Area[] = [
@@ -70,17 +70,14 @@ describe("evaluate: proximity", () => {
     expect(evaluate(input("UB", pair, { huddles: h })).action).toEqual({ type: "join", channel: "D0AB" });
   });
 
-  test("host invites newcomers, newcomer tries to join", () => {
+  test("newcomer joins (knocks) the zone huddle; members stay; host is the lowest ID", () => {
     const pos = { ...pair, UC: [2, 2] } as Record<string, [number, number]>;
-    const h = huddles({ channel: "D0AB", participants: ["UA", "UB"] });
-    expect(evaluate(input("UA", pos, { huddles: h, current: { channel: "D0AB", managed: true } })).action).toEqual({
-      type: "invite",
-      channel: "D0AB",
-      users: ["UC"],
-    });
-    expect(evaluate(input("UB", pos, { huddles: h, current: { channel: "D0AB", managed: true } })).action).toEqual({
-      type: "none",
-    });
+    const h = huddles({ channel: "D0AB", participants: ["UB", "UA"] });
+    const inside = { huddles: h, current: { channel: "D0AB", managed: true } };
+    const host = evaluate(input("UA", pos, inside));
+    expect(host.action).toEqual({ type: "none" });
+    expect([...host.users].sort()).toEqual(["UA", "UB", "UC"]);
+    expect(hostOf(h.get("D0AB")!.participants)).toBe("UA");
     expect(evaluate(input("UC", pos, { huddles: h })).action).toEqual({ type: "join", channel: "D0AB" });
   });
 
@@ -106,10 +103,11 @@ describe("evaluate: proximity", () => {
     expect(evaluate(input("UA", { UA: [0, 0] }, { current: { channel: "D0DM", managed: false } })).action).toEqual({ type: "none" });
   });
 
-  test("staying alone in my huddle keeps it and invites newcomers", () => {
+  test("staying alone in my huddle keeps it", () => {
     const h = huddles({ channel: "D0AB", participants: ["UA"] });
     const r = evaluate(input("UA", { UA: [0, 0], UC: [1, 0] }, { huddles: h, current: { channel: "D0AB", managed: true } }));
-    expect(r.action).toEqual({ type: "invite", channel: "D0AB", users: ["UC"] });
+    expect(r.action).toEqual({ type: "none" });
+    expect(evaluate(input("UC", { UA: [0, 0], UC: [1, 0] }, { huddles: h })).action).toEqual({ type: "join", channel: "D0AB" });
   });
 });
 

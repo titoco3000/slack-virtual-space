@@ -8,8 +8,8 @@ import type { Area } from "../state/store";
  * - Channel areas use the channel's own huddle.
  * - Proximity groups and personal areas use DM huddles. When nobody in the zone is in a huddle,
  *   the two lowest user IDs meet in their DM: the lowest starts it, the other joins (they are a
- *   DM member, so rooms.join works). Everyone else in the zone gets invited by the lowest
- *   participant and joins.
+ *   DM member, so rooms.join works). Anyone else in the zone knocks; the huddle's host (lowest
+ *   participant ID) approves knocks from people standing in the zone.
  *
  * Each client runs this for itself only.
  */
@@ -50,15 +50,18 @@ export type Action =
   | { type: "join"; channel: string }
   /** Start a huddle in the DM with this user. */
   | { type: "start-dm"; with: string }
-  /** I'm the host of the zone's huddle; invite these zone members. */
-  | { type: "invite"; channel: string; users: string[] }
   | { type: "leave" };
 
 export interface RulesResult {
   zone: ZoneKey;
   group: Set<string>;
+  /** Everyone in my zone, me included (empty for "none"). Hosts approve knocks from these. */
+  users: Set<string>;
   action: Action;
 }
+
+/** The participant who approves knocks: lowest user ID. */
+export const hostOf = (participants: string[]) => [...participants].sort()[0];
 
 export function areaZone(a: Area): ZoneKey {
   return a.kind === "user" ? `area:${a.key}` : `channel:${a.key}`;
@@ -122,16 +125,16 @@ function zoneHuddle(users: Set<string>, input: RulesInput): ActiveHuddle | null 
 export function evaluate(input: RulesInput): RulesResult {
   const myPos = input.positions.get(input.me);
   const leaveOrNothing = (): Action => (input.current?.managed ? { type: "leave" } : { type: "none" });
-  if (!myPos) return { zone: "none", group: new Set(), action: leaveOrNothing() };
+  if (!myPos) return { zone: "none", group: new Set(), users: new Set(), action: leaveOrNothing() };
 
   const group = proximityGroup(input.me, input.positions, input.areas, input.prevGroup);
   const zone: ZoneKey = zoneOf(myPos, input.areas) ?? (group.size > 1 ? "group" : "none");
-  const result = (action: Action): RulesResult => ({ zone, group, action });
+  const users = zone === "none" ? new Set<string>() : zoneUsers(zone, group, input);
+  const result = (action: Action): RulesResult => ({ zone, group, users, action });
 
   if (input.current && !input.current.managed) return result({ type: "none" });
   if (zone === "none") return result(leaveOrNothing());
 
-  const users = zoneUsers(zone, group, input);
   const inSomeHuddle = new Set([...input.huddles.values()].flatMap((h) => h.participants));
 
   if (zone.startsWith("channel:")) {
@@ -152,13 +155,7 @@ export function evaluate(input: RulesInput): RulesResult {
   );
 
   if (huddle) {
-    if (input.current?.channel !== huddle.channel) return result({ type: "join", channel: huddle.channel });
-    const host = [...huddle.participants].sort()[0];
-    const missing = free.filter((u) => !huddle.participants.includes(u));
-    if (host === input.me && missing.length > 0) {
-      return result({ type: "invite", channel: huddle.channel, users: missing.sort() });
-    }
-    return result({ type: "none" });
+    return result(input.current?.channel === huddle.channel ? { type: "none" } : { type: "join", channel: huddle.channel });
   }
 
   if (free.length === 0) return result(leaveOrNothing());

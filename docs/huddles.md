@@ -52,6 +52,17 @@ the media directly. Untested.
 - During a huddle the client calls `users.profile.set {huddle_state_expiration_ts}` and
   `screenhero.rooms.proxyMeetingEvents` (join timing telemetry).
 
+## Invites and knocks (recorded 2026-12-01T20-13)
+- Answer a ring: `rooms.inviteResponse {response: joining_soon|decline, channel_id, room_id}`
+  returns `{ok}`. `huddle_invite` already carries the Chime meeting + attendee, so joining is
+  connecting with those (the client also calls `rooms.join` for DMs it's in).
+- Knock: `huddles.knock {channel_id}` returns `{ok, is_huddle_active}`. Host gets `room_update`
+  with `knocking_users`; the knocker gets `knock_status: "pending"`, then `"accepted"` with
+  `free_willy`.
+- Approve: `huddles.knockResponse {response: accept|decline, user_id, huddle_id}`.
+- Link: `rooms.getLink {channel_id}` returns `https://app.slack.com/huddle/<team>/<channel>`.
+- Chime `ExternalUserId` is `<team>-<room>-<user>`, sometimes with a `-<n>` suffix.
+
 ## Other huddle calls
 - `huddles.get {huddle_id}`: same `huddle` object, plus `pending_invitees`.
 - `huddles.history {limit}`: past huddles.
@@ -67,4 +78,4 @@ Fields worth reading: `id`, `channels`, `participants`, `participant_history`,
 ## For the map
 - Area to huddle: area owns a channel ID; entering calls `rooms.join {channel_id}` (or clicks
   Slack's own huddle button); show `participants` from `sh_room_*` events inside the area.
-- DM huddles ring the other person (`pending_invitees`). Avoid DMs for user areas.
+- DM huddles ring the other person (`pending_invitees`). Others get in by knocking.

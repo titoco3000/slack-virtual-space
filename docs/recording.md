@@ -27,11 +27,8 @@ Times are seconds since the recorder started.
 
 Only one machine records, so each flow is done twice with roles swapped (partner uses normal Slack):
 
-1. **Send an invite** from inside a huddle (you invite the partner). Replaces the
-   `inviteToHuddle` placeholder.
-2. **Accept an invite** (partner invites you, you click Join). Confirms `acceptHuddleInvite`
-   and the incoming invite event name.
-3. **Knock**: ask to join a huddle in a private channel you're not in, via its link.
-4. **Approve a knock**: partner asks to join your huddle, you approve.
-5. **Join a DM huddle from the ring** (partner starts it in your DM).
-6. Delete a message (`chat.delete` params, `message_deleted` frame).
+Recorded 2026-12-01T20-13: accept/decline an invite, knock, approve a knock, join a DM
+huddle from the ring, `rooms.getLink`. The sender side of an invite showed no HTTP call; the
+map doesn't need it (knocks replace it).
+
+1. Delete a message (`chat.delete` params, `message_deleted` frame).

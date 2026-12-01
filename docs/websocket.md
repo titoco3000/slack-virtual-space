@@ -44,7 +44,10 @@ Typing: client sends `{"type":"user_typing","channel":"<C>"}`; don't send it fro
 | `sh_room_join` | Someone joined; `room.participants` = current list |
 | `sh_room_leave` | Someone left; `room.participants` = current list |
 | `user_huddle_changed` | A user's `profile.huddle_state` changed (full user object) |
-| `huddle_invite_cancel` | Ring/invite canceled |
+| `huddle_invite` | Ring or invite: `channel_id`, `call_id` (room), `sender_user_id`, `free_willy.{meeting,attendee}` (our Chime credentials) |
+| `huddle_invite_cancel` | Ring/invite canceled or answered (`channel_id`) |
+| `room_update` | Knocks: `channel_id`, `knocking_users`, `knock_status` (`pending`, `accepted` with `free_willy` for the knocker) |
+| `ended_huddle_update` | Huddle ended (`huddle` object) |
 | `message` subtype `huddle_thread` | "A huddle started" message in the channel, with `room` |
 
 `room.channels[0]` tells which channel (map area) the huddle belongs to.

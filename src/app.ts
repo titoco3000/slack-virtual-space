@@ -3,18 +3,18 @@
  * position sync and the huddle rules. UI components read from it and call its actions.
  */
 import { ChimeHuddle } from "./huddle/chime";
-import { evaluate, type Action, type ActiveHuddle, type ZoneKey } from "./huddle/rules";
+import { evaluate, hostOf, type Action, type ActiveHuddle, type ZoneKey } from "./huddle/rules";
 import { HuddleTracker } from "./huddle/tracker";
 import { clampToMap, rectsOverlap, type Point, type Rect } from "./map/geometry";
 import { Motion } from "./map/motion";
 import { randomFreeArea } from "./map/placement";
 import type { SlackEvent } from "./slack/bridge";
-import { NotRecordedError, SlackApiError, type SlackApi, type SlackMessage } from "./slack/api";
+import { SlackApiError, type FreeWilly, type SlackApi, type SlackMessage } from "./slack/api";
 import { serialize, type HuddleTag, type StateMessage } from "./state/protocol";
 import { Store, validAreaRect, type Area, type RawMessage } from "./state/store";
 import {
-  INVITE_RETRY_MS,
   JOIN_RETRY_MS,
+  KNOCK_RETRY_MS,
   KEY_SYNC_INTERVAL_MS,
   PERSONAL_AREA_SIZE,
   STATE_CHANNEL,
@@ -58,12 +58,15 @@ export class App {
   private suppressedZone: ZoneKey | null = null;
   private acting = false;
   private actionCooldownUntil = 0;
-  /** DM huddles I started, and with whom (they join on their own, no invite needed). */
-  private dmPartner = new Map<string, string>();
   private dmWith = new Map<string, string>();
-  /** "<channel>:<user>" -> last invite time. */
-  private invitedAt = new Map<string, number>();
-  private warnedNotRecorded = false;
+  /** Chime credentials handed to us per channel: by a huddle_invite ring or an accepted knock. */
+  private grants = new Map<string, { creds: FreeWilly; roomId?: string; viaInvite: boolean }>();
+  /** Channel -> last time we knocked. */
+  private knockedAt = new Map<string, number>();
+  /** Knocks waiting on a huddle I'm in: channel -> users. */
+  private knocks = new Map<string, Set<string>>();
+  /** Everyone in my zone at the last rules run. */
+  private zoneUsers = new Set<string>();
   /** Huddle tag last written to my MAP message. */
   private sentTag = "";
   private listeners = new Set<() => void>();
@@ -181,10 +184,32 @@ export class App {
           if (raw) this.store.upsert(raw);
         }
         return;
+      case "huddle_invite": {
+        // A ring (DM huddle start or invite) carries our Chime credentials. The rules decide
+        // whether to use them; normal Slack rings stay for the user to answer.
+        const fw = e.free_willy as FreeWilly | undefined;
+        if (typeof e.channel_id === "string" && fw) {
+          this.grants.set(e.channel_id, { creds: fw, roomId: e.call_id as string, viaInvite: true });
+          this.actionCooldownUntil = 0;
+        }
+        return;
+      }
+      case "huddle_invite_cancel":
+        if (typeof e.channel_id === "string" && this.grants.get(e.channel_id)?.viaInvite) this.grants.delete(e.channel_id);
+        return;
+      case "room_update": {
+        const channel = e.channel_id as string | undefined;
+        const knocking = (e.knocking_users as string[] | undefined) ?? [];
+        if (!channel) return;
+        if (e.knock_status === "accepted" && e.free_willy && knocking.includes(this.me)) {
+          this.grants.set(channel, { creds: e.free_willy as FreeWilly, viaInvite: false });
+          this.actionCooldownUntil = 0;
+        } else if (channel === this.chime.channel) {
+          this.knocks.set(channel, new Set(knocking.filter((u) => u !== this.me)));
+        }
+        return;
+      }
       default:
-        // PLACEHOLDER: the invite event's name and shape aren't recorded (huddle_invite_cancel
-        // is). Any invite just triggers an immediate join retry.
-        if (e.type.startsWith("huddle_invite") && e.type !== "huddle_invite_cancel") this.actionCooldownUntil = 0;
         this.tracker.handle(e);
     }
   }
@@ -215,7 +240,7 @@ export class App {
           name: u.profile?.display_name || u.real_name || u.name,
           color: `#${u.color ?? "888888"}`,
         };
-        const src = u.profile?.image_72 ?? u.profile?.image_48;
+        const src = avatarUrl(u.profile);
         if (src) {
           const img = new Image();
           img.src = src;
@@ -422,6 +447,8 @@ export class App {
       locked: this.locked,
     });
     this.prevGroup = res.group;
+    this.zoneUsers = res.users;
+    void this.approveKnocks();
     if (res.zone !== this.zone) {
       this.zone = res.zone;
       this.suppressedZone = null;
@@ -448,15 +475,7 @@ export class App {
     try {
       switch (action.type) {
         case "join":
-          // Joining a DM huddle we're not a member of fails until a participant invites us;
-          // keep retrying quietly.
-          try {
-            await this.chime.join(action.channel);
-          } catch (e) {
-            this.actionCooldownUntil = performance.now() + JOIN_RETRY_MS;
-            if (action.channel.startsWith("C")) throw e;
-            console.info("[virtual-space] join not possible yet", action.channel, (e as Error).message);
-          }
+          await this.join(action.channel);
           break;
         case "start-dm": {
           let dm = this.dmWith.get(action.with);
@@ -464,13 +483,9 @@ export class App {
             dm = await this.api.openDm(action.with);
             this.dmWith.set(action.with, dm);
           }
-          this.dmPartner.set(dm, action.with);
           await this.chime.join(dm); // rings the DM partner; their extension joins
           break;
         }
-        case "invite":
-          await this.invite(action.channel, action.users);
-          break;
         case "leave":
           await this.chime.leave();
           break;
@@ -483,22 +498,50 @@ export class App {
     }
   }
 
-  private async invite(channel: string, users: string[]) {
-    const now = performance.now();
-    const due = users.filter(
-      (u) => this.dmPartner.get(channel) !== u && now - (this.invitedAt.get(`${channel}:${u}`) ?? -Infinity) > INVITE_RETRY_MS,
-    );
-    if (due.length === 0) return;
-    for (const u of due) this.invitedAt.set(`${channel}:${u}`, now);
-    const roomId = this.tracker.huddles.get(channel)?.roomId ?? "";
+  /**
+   * Join a channel's huddle: with credentials we were handed (ring or accepted knock), else
+   * rooms.join (works for channels and DMs we're in), else knock and wait for the host.
+   */
+  private async join(channel: string) {
+    const grant = this.grants.get(channel);
+    if (grant) {
+      this.grants.delete(channel);
+      if (grant.viaInvite && grant.roomId) await this.api.answerInvite(channel, grant.roomId, "joining_soon").catch(() => {});
+      await this.chime.join(channel, grant.creds);
+      return;
+    }
     try {
-      await this.api.inviteToHuddle(roomId, channel, due);
+      await this.chime.join(channel);
     } catch (e) {
-      if (!(e instanceof NotRecordedError)) throw e;
-      if (!this.warnedNotRecorded) {
-        this.warnedNotRecorded = true;
-        this.setStatus(`${e.message}: people can't join a huddle in someone else's DM yet.`);
+      if (channel.startsWith("C") && !(e instanceof SlackApiError)) throw e;
+      this.actionCooldownUntil = performance.now() + JOIN_RETRY_MS;
+      const last = this.knockedAt.get(channel) ?? -Infinity;
+      if (performance.now() - last > KNOCK_RETRY_MS) {
+        this.knockedAt.set(channel, performance.now());
+        console.info("[virtual-space] knocking on", channel, (e as Error).message);
+        await this.api.knock(channel);
       }
+    }
+  }
+
+  /** As the huddle's host, let in knockers who stand in my zone. Other knocks are left to Slack's UI. */
+  private approving = false;
+  private async approveKnocks() {
+    const channel = this.chime.channel;
+    const waiting = channel ? this.knocks.get(channel) : undefined;
+    if (!channel || !waiting?.size || this.approving) return;
+    const huddle = this.knownHuddles().get(channel);
+    const roomId = this.tracker.huddles.get(channel)?.roomId;
+    if (!huddle || !roomId || hostOf(huddle.participants) !== this.me) return;
+    this.approving = true;
+    try {
+      for (const u of [...waiting]) {
+        if (!this.zoneUsers.has(u)) continue;
+        waiting.delete(u);
+        await this.api.answerKnock(roomId, u, true).catch((e) => console.warn("[virtual-space] knock approval failed", e));
+      }
+    } finally {
+      this.approving = false;
     }
   }
 
@@ -532,6 +575,13 @@ export class App {
     if (rect) void this.refreshHuddles();
   }
 
+}
+
+/** edgeapi users/info only returns image_original; Slack serves sized copies next to it. */
+function avatarUrl(p?: { image_72?: string; image_48?: string; image_original?: string }): string | undefined {
+  if (p?.image_72 || p?.image_48) return p.image_72 ?? p.image_48;
+  const o = p?.image_original;
+  return o?.includes("avatars.slack-edge.com") ? o.replace(/_original\.(\w+)$/, "_72.$1") : o;
 }
 
 const tagKey = (t: HuddleTag | undefined) => (t === undefined ? "" : t === "busy" ? "busy" : t.channel);

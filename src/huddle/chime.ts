@@ -15,7 +15,7 @@ import {
   type AudioVideoObserver,
   type MeetingSession,
 } from "amazon-chime-sdk-js";
-import type { SlackApi } from "../slack/api";
+import type { FreeWilly, SlackApi } from "../slack/api";
 
 export interface HuddleCallState {
   channel: string;
@@ -51,12 +51,15 @@ export class ChimeHuddle {
     return this.state?.channel ?? null;
   }
 
-  async join(channel: string): Promise<void> {
+  /**
+   * Join the huddle in `channel`. Without `creds`, rooms.join starts or joins it (needs channel
+   * membership). With `creds` (from a huddle_invite or an accepted knock) we connect directly.
+   */
+  async join(channel: string, creds?: FreeWilly): Promise<void> {
     if (this.state?.channel === channel) return;
     await this.leave();
 
-    const res = await this.api.roomsJoin(channel);
-    const { meeting, attendee } = res.call.free_willy;
+    const { meeting, attendee } = creds ?? (await this.api.roomsJoin(channel)).call.free_willy;
     const logger = new ConsoleLogger("vs-chime", LogLevel.WARN);
     const config = new MeetingSessionConfiguration(meeting, attendee);
     const session = new DefaultMeetingSession(config, logger, new DefaultDeviceController(logger));
@@ -64,7 +67,8 @@ export class ChimeHuddle {
     this.state = { channel, muted: false, attendees: new Set(), speaking: new Set() };
 
     const av = session.audioVideo;
-    const userOf = (externalUserId?: string) => externalUserId?.split("-").at(-1);
+    // ExternalUserId is <team>-<room>-<user>, sometimes with a -<session> suffix.
+    const userOf = (externalUserId?: string) => externalUserId?.split("-")[2];
 
     av.realtimeSubscribeToAttendeeIdPresence((attendeeId, present, externalUserId) => {
       const user = userOf(externalUserId);
