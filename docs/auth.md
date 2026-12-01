@@ -6,6 +6,10 @@
 - A content script on `app.slack.com` gets both for free: the cookie is sent automatically on
   same-origin requests, and the token is in `localStorage["localConfig_v2"]`
   (`teams[<team_id>].token`). *Not confirmed in this recording; verify before relying on it.*
+- CORS (checked 2026-12-01): `<workspace>.slack.com/api/*` returns `Access-Control-Allow-Origin: *`
+  with no `Allow-Credentials`, so it must be called **without** cookies (`credentials: "omit"`);
+  a credentialed request fails with "Failed to fetch". `edgeapi.slack.com` returns
+  `Allow-Origin: https://app.slack.com` with `Allow-Credentials: true`.
 - Workspace API host: `https://<workspace>.slack.com/api/<method>`. Requests also carry
   `slack_route=<team_id>` and `_x_*` tracing params (`_x_reason`, `_x_mode=online`,
   `_x_app_name=client`, `_x_sonic=true`). They look optional for most methods; untested.

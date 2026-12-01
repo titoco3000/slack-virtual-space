@@ -82,7 +82,9 @@ export class SlackApi {
       body.set("_x_mode", "online");
       body.set("_x_app_name", "client");
       const url = `${this.baseUrl}api/${method}?slack_route=${this.teamId}&_x_app_name=client`;
-      const res = await fetch(url, { method: "POST", body, credentials: "include" });
+      // The workspace API answers `Access-Control-Allow-Origin: *` without allowing credentials,
+      // so cookies must not be sent (the token in the body authenticates). edgeapi is different.
+      const res = await fetch(url, { method: "POST", body, credentials: "omit" });
       const json = (await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }))) as { ok: boolean; error?: string };
       if (json.ok) return json as T;
       if ((json.error === "ratelimited" || res.status === 429) && attempt < 3) {
@@ -96,6 +98,7 @@ export class SlackApi {
   /** Edge API: POST JSON (as text/plain, no CORS preflight) to edgeapi.slack.com/cache/<team>/<path>. */
   async edge<T = Record<string, unknown>>(path: string, body: Record<string, unknown>): Promise<T> {
     const url = `https://edgeapi.slack.com/cache/${this.teamId}/${path}?_x_app_name=client`;
+    // edgeapi allows credentials for https://app.slack.com.
     const res = await fetch(url, { method: "POST", body: JSON.stringify({ token: this.token, ...body }), credentials: "include" });
     const json = (await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }))) as { ok: boolean; error?: string };
     if (!json.ok) throw new SlackApiError(`edge/${path}`, json.error ?? "unknown_error");
