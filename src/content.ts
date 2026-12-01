@@ -1,6 +1,7 @@
 /**
- * Content script (isolated world) on app.slack.com. Builds the API client from the page's
- * session, receives realtime events from main-world.ts and mounts the UI.
+ * Content script (isolated world) on app.slack.com. Mounts the Map item right away, then builds
+ * the API client from the page's session, receives realtime events from main-world.ts and mounts
+ * the map. Startup errors are shown inside the Map view.
  */
 import { App } from "./app";
 import { FROM_CONTENT, FROM_MAIN, type ContentToMain, type MainToContent, type SlackEvent } from "./slack/bridge";
@@ -9,6 +10,9 @@ import { HuddleBar } from "./ui/huddle-bar";
 import { Sidebar } from "./ui/sidebar";
 import { injectStyles } from "./ui/styles";
 import { MapView } from "./ui/view";
+
+const log = (...args: unknown[]) => console.info("[virtual-space]", ...args);
+log("content script loaded", location.pathname);
 
 // Buffer events that arrive before the app is ready (e.g. `hello`).
 const early: SlackEvent[] = [];
@@ -23,28 +27,56 @@ window.addEventListener("message", (e: MessageEvent<MainToContent>) => {
 
 const toMain = (msg: Omit<ContentToMain, "source">) => window.postMessage({ source: FROM_CONTENT, ...msg }, location.origin);
 
-async function waitForSlack() {
-  // The client is up once the tab rail or the workspace exists and localConfig has a token.
+async function waitForBody() {
+  while (!document.body) await new Promise((r) => setTimeout(r, 50));
+}
+
+async function waitForSession() {
   for (let i = 0; i < 120; i++) {
-    if (localStorage.getItem("localConfig_v2") && document.querySelector(".p-client, [role=tablist], .p-tab_rail")) return;
+    if (localStorage.getItem("localConfig_v2")) return;
     await new Promise((r) => setTimeout(r, 500));
   }
 }
 
+function showMessage(root: HTMLElement, text: string) {
+  const box = document.createElement("div");
+  box.className = "vs-status";
+  box.style.position = "static";
+  box.style.margin = "24px";
+  box.style.maxWidth = "none";
+  box.textContent = text;
+  root.replaceChildren(box);
+}
+
 async function main() {
-  if (!location.pathname.startsWith("/client/")) return;
-  await waitForSlack();
+  await waitForBody();
   injectStyles();
 
-  const { api, userId } = await connect();
-  const instance = new App(api, userId);
-  const view = new MapView(instance);
-  new Sidebar(view.root, (open) => view.setOpen(open));
-  new HuddleBar(instance);
+  const root = document.createElement("div");
+  root.className = "vs-view";
+  document.body.append(root);
+  let view: MapView | null = null;
+  new Sidebar(root, (open) => view?.setOpen(open));
+  showMessage(root, "Connecting to Slack…");
+  log("map item mounted");
 
-  app = instance;
-  for (const e of early.splice(0)) instance.handle(e);
-  await instance.start((ids) => toMain({ type: "presence-ids", ids }));
+  try {
+    await waitForSession();
+    const { api, userId } = await connect();
+    log("connected as", userId, "team", api.teamId);
+    const instance = new App(api, userId);
+    view = new MapView(instance, root);
+    new HuddleBar(instance);
+    app = instance;
+    for (const e of early.splice(0)) instance.handle(e);
+    await instance.start((ids) => toMain({ type: "presence-ids", ids }));
+    log("ready");
+  } catch (e) {
+    console.error("[virtual-space]", e);
+    // Before the view exists, show the error in its place; after, App.start errors go to its status box.
+    if (!view) showMessage(root, `Virtual Space couldn't start: ${(e as Error).message}`);
+    else view.flash(`Virtual Space couldn't start: ${(e as Error).message}`);
+  }
 }
 
 main().catch((e) => console.error("[virtual-space]", e));

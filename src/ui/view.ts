@@ -25,7 +25,6 @@ type Drag =
   | { kind: "draw-area"; channel: string; name: string; start: Point; rect: Rect };
 
 export class MapView {
-  readonly root = document.createElement("div");
   private canvas = document.createElement("canvas");
   private ctx = this.canvas.getContext("2d")!;
   private minimap = document.createElement("canvas");
@@ -45,8 +44,11 @@ export class MapView {
   /** Channel picked in the edit panel, waiting to be drawn. */
   placing: { channel: string; name: string } | null = null;
 
-  constructor(private readonly app: App) {
-    this.root.className = "vs-view";
+  /** `root` is the view container the sidebar already shows and hides. */
+  constructor(
+    private readonly app: App,
+    readonly root: HTMLElement,
+  ) {
     this.canvas.tabIndex = 0;
     this.minimap.className = "vs-minimap";
     this.minimap.width = this.minimap.height = 160;
@@ -69,8 +71,7 @@ export class MapView {
     this.pencil = btn("✎", "Edit areas", () => this.setEditing(!this.editing));
 
     this.panel = new EditPanel(app, this);
-    this.root.append(this.canvas, this.status, toolbar, this.panel.el, this.minimap);
-    document.body.append(this.root);
+    this.root.replaceChildren(this.canvas, this.status, toolbar, this.panel.el, this.minimap);
 
     this.bindInput();
     app.onChange(() => (this.status.textContent = app.status));
