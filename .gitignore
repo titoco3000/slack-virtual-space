@@ -1,0 +1,6 @@
+# Recorder output: browser profile with session cookie, logs with unredacted tokens
+output/
+
+node_modules/
+dist/
+slack-virtual-space.zip

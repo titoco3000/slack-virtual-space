@@ -1,0 +1,94 @@
+export const CSS = `
+.vs-rail-button {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: none; border: 0; color: inherit; cursor: pointer;
+  font: 700 11px/1.2 Lato, "Helvetica Neue", sans-serif; padding: 6px 0; width: 100%;
+}
+.vs-rail-button .vs-rail-icon {
+  width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center;
+  font-size: 20px; transition: background .1s;
+}
+.vs-rail-button:hover .vs-rail-icon { background: rgba(255,255,255,.2); }
+.vs-rail-button.vs-active .vs-rail-icon { background: rgba(255,255,255,.3); }
+.vs-rail-floating {
+  position: fixed; left: 12px; bottom: 12px; z-index: 10000; width: 56px;
+  background: #4a154b; color: #fff; border-radius: 10px;
+}
+
+.vs-view {
+  position: fixed; z-index: 9000; overflow: hidden; display: none;
+  background: var(--vs-floor); border-radius: 8px 0 0 0;
+  font: 14px/1.4 Lato, "Helvetica Neue", sans-serif; color: var(--vs-text);
+  --vs-floor: #f5f2ea; --vs-grid: #e6e0d2; --vs-text: #1d1c1d; --vs-panel: #fff;
+  --vs-border: rgba(29,28,29,.13); --vs-muted: #616061; --vs-accent: #1264a3;
+}
+.vs-view.vs-dark {
+  --vs-floor: #1f2124; --vs-grid: #2b2e33; --vs-text: #d1d2d3; --vs-panel: #222529;
+  --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
+}
+.vs-view.vs-open { display: block; }
+.vs-view canvas { display: block; width: 100%; height: 100%; outline: none; }
+.vs-view canvas.vs-edit { cursor: crosshair; }
+
+.vs-toolbar {
+  position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; align-items: center;
+}
+.vs-btn {
+  background: var(--vs-panel); color: var(--vs-text); border: 1px solid var(--vs-border);
+  border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; font-weight: 700;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.vs-btn:hover { border-color: var(--vs-accent); }
+.vs-btn.vs-on { background: var(--vs-accent); color: #fff; border-color: var(--vs-accent); }
+.vs-btn.vs-danger { color: #e01e5a; }
+.vs-status {
+  position: absolute; top: 12px; left: 12px; background: var(--vs-panel); border: 1px solid var(--vs-border);
+  border-radius: 6px; padding: 5px 10px; max-width: 50%; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.vs-status:empty { display: none; }
+
+.vs-editbar {
+  position: absolute; top: 52px; right: 12px; width: 260px; display: none;
+  background: var(--vs-panel); border: 1px solid var(--vs-border); border-radius: 8px; padding: 10px;
+  box-shadow: 0 4px 12px rgba(0,0,0,.12);
+}
+.vs-editbar.vs-open { display: block; }
+.vs-editbar p { margin: 0 0 8px; color: var(--vs-muted); font-size: 13px; }
+.vs-editbar input {
+  width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; font: inherit;
+  border: 1px solid var(--vs-border); background: transparent; color: inherit; margin-bottom: 6px;
+}
+.vs-editbar ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+.vs-editbar li { padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.vs-editbar li:hover { background: var(--vs-accent); color: #fff; }
+.vs-editbar .vs-row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.vs-minimap {
+  position: absolute; right: 12px; bottom: 12px; width: 160px; height: 160px;
+  border: 1px solid var(--vs-border); border-radius: 6px; background: var(--vs-panel); cursor: pointer;
+}
+
+.vs-huddle {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10001;
+  display: none; align-items: center; gap: 10px; padding: 8px 12px;
+  background: #1a1d21; color: #fff; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.3);
+  font: 13px/1.3 Lato, "Helvetica Neue", sans-serif;
+}
+.vs-huddle.vs-open { display: flex; }
+.vs-huddle .vs-faces { display: flex; gap: 4px; }
+.vs-huddle .vs-face {
+  width: 28px; height: 28px; border-radius: 6px; background: #555 center/cover; box-sizing: border-box;
+}
+.vs-huddle .vs-face.vs-speaking { outline: 2px solid #2bac76; }
+.vs-huddle button {
+  background: #2c2d30; color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit;
+}
+.vs-huddle button.vs-on { background: #e01e5a; }
+.vs-huddle button.vs-leave { background: #e01e5a; }
+`;
+
+export function injectStyles() {
+  const style = document.createElement("style");
+  style.textContent = CSS;
+  document.head.append(style);
+}
