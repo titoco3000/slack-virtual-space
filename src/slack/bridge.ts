@@ -25,4 +25,7 @@ export const FORWARDED_EVENTS = new Set([
   "sh_room_leave",
   "sh_room_update",
   "user_huddle_changed",
+  // Guessed name of the incoming invite event (not recorded; only huddle_invite_cancel is).
+  "huddle_invite",
+  "huddle_invite_cancel",
 ]);

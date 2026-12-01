@@ -54,12 +54,10 @@ describe("Store", () => {
     expect(s.areas.find((a) => a.key === "C0AAA")).toBeUndefined();
   });
 
-  test("oldest claim per channel wins; remove works", () => {
+  test("position carries the huddle tag", () => {
     const s = new Store();
-    s.load([msg("2.2", "UB1", "HUDDLE:C0POOL group"), msg("2.1", "UA1", "HUDDLE:C0POOL area:UA1")]);
-    expect(s.claims.get("C0POOL")).toMatchObject({ user: "UA1", zone: "area:UA1" });
-    s.remove("2.1");
-    expect(s.claims.get("C0POOL")).toMatchObject({ user: "UB1" });
+    s.load([msg("1.1", "UA1", "MAP1,1@D0AB")]);
+    expect(s.positions.get("UA1")?.huddle).toEqual({ channel: "D0AB" });
   });
 
   test("superseded own area messages", () => {

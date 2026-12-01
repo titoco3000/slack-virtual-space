@@ -3,24 +3,22 @@
  * position sync and the huddle rules. UI components read from it and call its actions.
  */
 import { ChimeHuddle } from "./huddle/chime";
-import { evaluate, type Action, type ZoneKey } from "./huddle/rules";
+import { evaluate, type Action, type ActiveHuddle, type ZoneKey } from "./huddle/rules";
 import { HuddleTracker } from "./huddle/tracker";
 import { clampToMap, rectsOverlap, type Point, type Rect } from "./map/geometry";
 import { Motion } from "./map/motion";
 import { randomFreeArea } from "./map/placement";
 import type { SlackEvent } from "./slack/bridge";
-import { SlackApiError, type SlackApi, type SlackMessage } from "./slack/api";
-import { serialize, type StateMessage } from "./state/protocol";
-import { Store, tsSeconds, validAreaRect, type Area, type RawMessage } from "./state/store";
+import { NotRecordedError, SlackApiError, type SlackApi, type SlackMessage } from "./slack/api";
+import { serialize, type HuddleTag, type StateMessage } from "./state/protocol";
+import { Store, validAreaRect, type Area, type RawMessage } from "./state/store";
 import {
-  CLAIM_TTL_S,
+  INVITE_RETRY_MS,
+  JOIN_RETRY_MS,
   KEY_SYNC_INTERVAL_MS,
   PERSONAL_AREA_SIZE,
-  POOL_PREFIX,
-  POOL_SIZE,
   STATE_CHANNEL,
   ZONE_DEBOUNCE_MS,
-  poolChannelName,
 } from "./shared/constants";
 
 export interface UserInfo {
@@ -44,7 +42,6 @@ export class App {
   readonly locked = new Set<string>();
 
   stateChannel = "";
-  pool: string[] = [];
   zone: ZoneKey = "none";
   status = "Loading…";
   ready = false;
@@ -61,6 +58,14 @@ export class App {
   private suppressedZone: ZoneKey | null = null;
   private acting = false;
   private actionCooldownUntil = 0;
+  /** DM huddles I started, and with whom (they join on their own, no invite needed). */
+  private dmPartner = new Map<string, string>();
+  private dmWith = new Map<string, string>();
+  /** "<channel>:<user>" -> last invite time. */
+  private invitedAt = new Map<string, number>();
+  private warnedNotRecorded = false;
+  /** Huddle tag last written to my MAP message. */
+  private sentTag = "";
   private listeners = new Set<() => void>();
   private postPresence: (ids: string[]) => void = () => {};
 
@@ -94,8 +99,8 @@ export class App {
 
   async start(postPresence: (ids: string[]) => void) {
     this.postPresence = postPresence;
-    this.setStatus("Setting up channels…");
-    await this.bootstrapChannels();
+    this.setStatus("Finding #" + STATE_CHANNEL + "…");
+    await this.bootstrapChannel();
 
     this.setStatus("Loading map…");
     const history = await this.api.history(this.stateChannel);
@@ -109,36 +114,16 @@ export class App {
 
     setInterval(() => this.tick(performance.now()), 50);
     setInterval(() => void this.refreshHuddles().catch(() => {}), 60_000);
-    setInterval(() => void this.sweepClaims().catch(() => {}), 10_000);
 
     this.ready = true;
     this.setStatus("");
   }
 
-  private async bootstrapChannels() {
+  /** The state channel is the only channel the map needs. */
+  private async bootstrapChannel() {
     const state = (await this.api.findChannel(STATE_CHANNEL)) ?? (await this.api.createChannel(STATE_CHANNEL));
     if (!state.is_member) await this.api.joinChannel(state.id).catch(() => {});
     this.stateChannel = state.id;
-
-    const found = new Map((await this.api.searchChannels(POOL_PREFIX)).map((c) => [c.name, c]));
-    const pool: string[] = [];
-    for (let i = 0; i < POOL_SIZE; i++) {
-      const name = poolChannelName(i);
-      let ch = found.get(name);
-      if (!ch) {
-        try {
-          ch = await this.api.createChannel(name);
-        } catch (e) {
-          // Someone else created it meanwhile.
-          if (e instanceof SlackApiError && e.code === "name_taken") ch = await this.api.findChannel(name);
-          else throw e;
-        }
-      }
-      if (!ch) continue;
-      if (!ch.is_member) await this.api.joinChannel(ch.id).catch(() => {});
-      pool.push(ch.id);
-    }
-    this.pool = pool;
   }
 
   /** Own personal area and MAP message, created on first use. */
@@ -197,6 +182,9 @@ export class App {
         }
         return;
       default:
+        // PLACEHOLDER: the invite event's name and shape aren't recorded (huddle_invite_cancel
+        // is). Any invite just triggers an immediate join retry.
+        if (e.type.startsWith("huddle_invite") && e.type !== "huddle_invite_cancel") this.actionCooldownUntil = 0;
         this.tracker.handle(e);
     }
   }
@@ -257,7 +245,7 @@ export class App {
   }
 
   private async refreshHuddles() {
-    const channels = [...this.pool, ...this.store.areas.filter((a) => a.kind === "channel").map((a) => a.key)];
+    const channels = this.store.areas.filter((a) => a.kind === "channel").map((a) => a.key);
     this.tracker.load(await this.api.huddlesInfo(channels));
   }
 
@@ -272,6 +260,51 @@ export class App {
     const out = new Map<string, Point>();
     for (const [u, m] of this.motions) if (this.isOnline(u)) out.set(u, m.tile);
     return out;
+  }
+
+  /** My huddle state as written in my MAP message. */
+  private myTag(): HuddleTag | undefined {
+    if (this.chime.channel) return { channel: this.chime.channel };
+    return this.tracker.huddleOf(this.me) ? "busy" : undefined;
+  }
+
+  /**
+   * Active huddles we know of: the ones Slack shows us (channels we're in, our DMs) plus the ones
+   * map users announce in their MAP messages (DM huddles we can't see).
+   */
+  knownHuddles(): Map<string, ActiveHuddle> {
+    const out = new Map<string, ActiveHuddle>();
+    const add = (channel: string, user: string) => {
+      const h = out.get(channel) ?? { channel, participants: [] };
+      if (!h.participants.includes(user)) h.participants.push(user);
+      out.set(channel, h);
+    };
+    for (const h of this.tracker.active().values()) for (const u of h.participants) add(h.channel, u);
+    for (const p of this.store.positions.values()) {
+      if (p.user === this.me || !this.isOnline(p.user)) continue;
+      if (p.huddle && p.huddle !== "busy") add(p.huddle.channel, p.user);
+    }
+    if (this.chime.channel) add(this.chime.channel, this.me);
+    return out;
+  }
+
+  /** Users in a huddle started outside the map. */
+  busyUsers(): Set<string> {
+    const busy = new Set<string>();
+    for (const p of this.store.positions.values()) if (p.huddle === "busy" && p.user !== this.me) busy.add(p.user);
+    return busy;
+  }
+
+  /** People in a huddle inside an area, for the map's huddle indicator. */
+  huddleCountIn(a: Area): number {
+    const huddles = this.knownHuddles();
+    if (a.kind === "channel") return huddles.get(a.key)?.participants.length ?? 0;
+    let n = 0;
+    for (const [u, pos] of this.onlinePositions()) {
+      const inside = pos.x >= a.rect.x && pos.y >= a.rect.y && pos.x < a.rect.x + a.rect.w && pos.y < a.rect.y + a.rect.h;
+      if (inside && [...huddles.values()].some((h) => h.participants.includes(u))) n++;
+    }
+    return n;
   }
 
   areaName(a: Area): string {
@@ -321,7 +354,9 @@ export class App {
     this.syncing = true;
     const msg = this.pendingSync;
     this.pendingSync = null;
-    const text = serialize(msg);
+    const tag = this.myTag();
+    const text = serialize(msg.kind === "map" ? { ...msg, huddle: tag } : msg);
+    this.sentTag = tagKey(tag);
     try {
       if (this.myMapTs) {
         try {
@@ -359,6 +394,11 @@ export class App {
       }
     }
 
+    // Announce huddle changes (joined, left, busy in a normal Slack huddle).
+    if (me && !this.syncing && tagKey(this.myTag()) !== this.sentTag) {
+      this.queueSync(me.moving ? { kind: "map", pos: me.tile, target: me.destination } : { kind: "map", pos: me.tile });
+    }
+
     this.runRules(now);
   }
 
@@ -375,13 +415,11 @@ export class App {
       me: this.me,
       positions: this.onlinePositions(),
       areas: this.store.areas,
-      huddles: this.tracker.active(),
-      claims: this.store.claims,
-      pool: this.pool,
+      huddles: this.knownHuddles(),
+      busy: this.busyUsers(),
       current,
       prevGroup: this.prevGroup,
       locked: this.locked,
-      nowS: Date.now() / 1000,
     });
     this.prevGroup = res.group;
     if (res.zone !== this.zone) {
@@ -389,7 +427,7 @@ export class App {
       this.suppressedZone = null;
       this.emit();
     }
-    if (res.zone === this.suppressedZone && (res.action.type === "join" || res.action.type === "start")) return;
+    if (res.zone === this.suppressedZone && (res.action.type === "join" || res.action.type === "start-dm")) return;
 
     if (res.action.type === "none") {
       this.pendingAction = null;
@@ -408,11 +446,35 @@ export class App {
   private async act(action: Action) {
     this.acting = true;
     try {
-      if (action.type === "join") await this.chime.join(action.channel);
-      else if (action.type === "start") {
-        if (action.claimZone) await this.postState(serialize({ kind: "huddle", channel: action.channel, zone: action.claimZone }));
-        await this.chime.join(action.channel);
-      } else if (action.type === "leave") await this.chime.leave();
+      switch (action.type) {
+        case "join":
+          // Joining a DM huddle we're not a member of fails until a participant invites us;
+          // keep retrying quietly.
+          try {
+            await this.chime.join(action.channel);
+          } catch (e) {
+            this.actionCooldownUntil = performance.now() + JOIN_RETRY_MS;
+            if (action.channel.startsWith("C")) throw e;
+            console.info("[virtual-space] join not possible yet", action.channel, (e as Error).message);
+          }
+          break;
+        case "start-dm": {
+          let dm = this.dmWith.get(action.with);
+          if (!dm) {
+            dm = await this.api.openDm(action.with);
+            this.dmWith.set(action.with, dm);
+          }
+          this.dmPartner.set(dm, action.with);
+          await this.chime.join(dm); // rings the DM partner; their extension joins
+          break;
+        }
+        case "invite":
+          await this.invite(action.channel, action.users);
+          break;
+        case "leave":
+          await this.chime.leave();
+          break;
+      }
     } catch (e) {
       this.actionCooldownUntil = performance.now() + 5000;
       this.setStatus(`Huddle ${action.type} failed: ${(e as Error).message}`);
@@ -421,23 +483,29 @@ export class App {
     }
   }
 
+  private async invite(channel: string, users: string[]) {
+    const now = performance.now();
+    const due = users.filter(
+      (u) => this.dmPartner.get(channel) !== u && now - (this.invitedAt.get(`${channel}:${u}`) ?? -Infinity) > INVITE_RETRY_MS,
+    );
+    if (due.length === 0) return;
+    for (const u of due) this.invitedAt.set(`${channel}:${u}`, now);
+    const roomId = this.tracker.huddles.get(channel)?.roomId ?? "";
+    try {
+      await this.api.inviteToHuddle(roomId, channel, due);
+    } catch (e) {
+      if (!(e instanceof NotRecordedError)) throw e;
+      if (!this.warnedNotRecorded) {
+        this.warnedNotRecorded = true;
+        this.setStatus(`${e.message}: people can't join a huddle in someone else's DM yet.`);
+      }
+    }
+  }
+
   /** Leave button: leave and stay out until walking into another zone. */
   async leaveHuddle() {
     this.suppressedZone = this.zone;
     await this.chime.leave();
-  }
-
-  /** Delete own claims for pool huddles that are over. */
-  private async sweepClaims() {
-    const active = this.tracker.active();
-    for (const p of this.store.ownMessages(this.me, "huddle")) {
-      if (p.msg.kind !== "huddle") continue;
-      const channel = p.msg.channel;
-      if (active.has(channel) || this.chime.channel === channel) continue;
-      if (Date.now() / 1000 - tsSeconds(p.raw.ts) < CLAIM_TTL_S / 2) continue;
-      await this.api.deleteMessage(this.stateChannel, p.raw.ts).catch(() => {});
-      this.store.remove(p.raw.ts);
-    }
   }
 
   // ---------------------------------------------------------------- editing
@@ -465,6 +533,8 @@ export class App {
   }
 
 }
+
+const tagKey = (t: HuddleTag | undefined) => (t === undefined ? "" : t === "busy" ? "busy" : t.channel);
 
 function areaCenter(rect: Rect | undefined): Point {
   if (!rect) return { x: 500, y: 500 };

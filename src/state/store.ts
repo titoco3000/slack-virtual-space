@@ -1,6 +1,6 @@
 import { CHANNEL_AREA_MAX, CHANNEL_AREA_MIN, PERSONAL_AREA_SIZE } from "../shared/constants";
 import { rectInMap, rectsOverlap, type Point, type Rect } from "../map/geometry";
-import { isUserKey, parse, type StateMessage } from "./protocol";
+import { isUserKey, parse, type HuddleTag, type StateMessage } from "./protocol";
 
 /** A raw message from the state channel. `ts` never changes on edit. */
 export interface RawMessage {
@@ -14,6 +14,7 @@ export interface Position {
   ts: string;
   pos: Point;
   target?: Point;
+  huddle?: HuddleTag;
 }
 
 export interface Area {
@@ -22,13 +23,6 @@ export interface Area {
   rect: Rect;
   ts: string;
   author: string;
-}
-
-export interface Claim {
-  channel: string;
-  zone: string;
-  ts: string;
-  user: string;
 }
 
 /** Compare Slack timestamps ("1796149209.682469") numerically. */
@@ -41,8 +35,6 @@ export function compareTs(a: string, b: string): number {
   const fb = bf.padEnd(6, "0");
   return fa === fb ? 0 : fa < fb ? -1 : 1;
 }
-
-export const tsSeconds = (ts: string) => Number.parseFloat(ts);
 
 interface Parsed {
   raw: RawMessage;
@@ -99,7 +91,6 @@ export class Store {
 
   positions = new Map<string, Position>();
   areas: Area[] = [];
-  claims = new Map<string, Claim>();
 
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -160,20 +151,11 @@ export class Store {
       if (msg.kind !== "map") continue;
       const prev = positions.get(raw.user);
       if (prev && compareTs(prev.ts, raw.ts) > 0) continue;
-      positions.set(raw.user, { user: raw.user, ts: raw.ts, pos: msg.pos, target: msg.target });
+      positions.set(raw.user, { user: raw.user, ts: raw.ts, pos: msg.pos, target: msg.target, huddle: msg.huddle });
     }
     this.positions = positions;
 
     this.areas = resolveAreas(all);
-
-    const claims = new Map<string, Claim>();
-    for (const { raw, msg } of all) {
-      if (msg.kind !== "huddle") continue;
-      const prev = claims.get(msg.channel);
-      if (prev && compareTs(prev.ts, raw.ts) < 0) continue; // oldest claim wins
-      claims.set(msg.channel, { channel: msg.channel, zone: msg.zone, ts: raw.ts, user: raw.user });
-    }
-    this.claims = claims;
 
     for (const fn of this.listeners) fn();
   }

@@ -2,7 +2,6 @@
  * The Map view: canvas renderer, camera, movement input and edit mode.
  */
 import type { App } from "../app";
-import { areaZone } from "../huddle/rules";
 import { clampToMap, type Point, type Rect } from "../map/geometry";
 import { CHANNEL_AREA_MIN, MAP_SIZE } from "../shared/constants";
 import type { Area } from "../state/store";
@@ -325,16 +324,10 @@ export class MapView {
     }
 
     // Areas.
-    const huddles = this.app.tracker.active();
-    const zoneChannel = new Map<string, string>();
-    for (const c of this.app.store.claims.values()) zoneChannel.set(c.zone, c.channel);
     const dragged = this.drag && this.drag.kind !== "pan" && this.drag.kind !== "draw-area" ? this.drag.area.key : null;
     for (const a of this.app.store.areas) {
       if (a.key === dragged) continue;
-      const zone = areaZone(a);
-      const ch = a.kind === "channel" ? a.key : zoneChannel.get(zone);
-      const live = ch ? huddles.get(ch) : undefined;
-      this.drawArea(a, a.rect, toScreen, now, live?.participants.length ?? 0);
+      this.drawArea(a, a.rect, toScreen, now, this.app.huddleCountIn(a));
     }
 
     // Area being edited.

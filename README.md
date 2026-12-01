@@ -27,8 +27,9 @@ make zip       # dist/ as a zip for teammates
 Load `dist/` in `chrome://extensions` (Developer mode, Load unpacked), then open
 `https://app.slack.com/client/...`. A **Map** item appears in the left rail.
 
-First run in a workspace creates `#virtual-space` (state) and `#vs-huddle-01..10` (huddle pool).
-Mute them; they are written to by the extension.
+First run in a workspace creates `#virtual-space`, the state channel (if nobody has yet). Mute
+it; the extension writes positions and areas there. No other channels are created: proximity
+and personal-area huddles happen in DMs.
 
 Layout:
 
@@ -40,5 +41,5 @@ Layout:
 | `src/slack/` | Internal API client and page bridge |
 | `src/state/` | Message protocol and store (newest/oldest-wins resolution) |
 | `src/map/` | Geometry, A*, motion, random area placement |
-| `src/huddle/` | Rules (zones, proximity, pool claims), huddle tracker, Chime media |
+| `src/huddle/` | Rules (zones, proximity, DM huddles, invites), huddle tracker, Chime media |
 | `src/ui/` | Rail item, canvas map view, edit panel, huddle bar |

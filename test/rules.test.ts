@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { evaluate, proximityGroup, type RulesInput } from "../src/huddle/rules";
+import { evaluate, proximityGroup, type ActiveHuddle, type RulesInput } from "../src/huddle/rules";
 import type { Area } from "../src/state/store";
 
-const NOW = 2_000_000_000;
 const areas: Area[] = [
   { key: "UA", kind: "user", rect: { x: 100, y: 100, w: 5, h: 5 }, ts: "1.0", author: "UA" },
   { key: "C0CHAN", kind: "channel", rect: { x: 200, y: 200, w: 10, h: 10 }, ts: "1.0", author: "UA" },
 ];
+
+const huddles = (...hs: ActiveHuddle[]) => new Map(hs.map((h) => [h.channel, h]));
 
 function input(me: string, pos: Record<string, [number, number]>, extra: Partial<RulesInput> = {}): RulesInput {
   return {
@@ -14,11 +15,9 @@ function input(me: string, pos: Record<string, [number, number]>, extra: Partial
     positions: new Map(Object.entries(pos).map(([u, [x, y]]) => [u, { x, y }])),
     areas,
     huddles: new Map(),
-    claims: new Map(),
-    pool: ["C0P1", "C0P2"],
+    busy: new Set(),
     current: null,
     prevGroup: new Set(),
-    nowS: NOW,
     ...extra,
   };
 }
@@ -58,47 +57,67 @@ describe("proximity", () => {
   });
 });
 
-describe("evaluate", () => {
-  test("lowest ID starts a group huddle in a free pool channel", () => {
-    const r = evaluate(input("UA", { UA: [0, 0], UB: [1, 1] }));
-    expect(r.zone).toBe("group");
-    expect(r.action).toEqual({ type: "start", channel: "C0P1", claimZone: "group" });
-    expect(evaluate(input("UB", { UA: [0, 0], UB: [1, 1] })).action).toEqual({ type: "none" });
+describe("evaluate: proximity", () => {
+  const pair = { UA: [0, 0], UB: [1, 1] } as Record<string, [number, number]>;
+
+  test("lowest ID starts a DM huddle with the next one; the other waits", () => {
+    expect(evaluate(input("UA", pair)).action).toEqual({ type: "start-dm", with: "UB" });
+    expect(evaluate(input("UB", pair)).action).toEqual({ type: "none" });
   });
 
-  test("others join the starter's claim, then its huddle", () => {
-    const claims = new Map([["C0P1", { channel: "C0P1", zone: "group", ts: `${NOW - 5}.0`, user: "UA" }]]);
-    expect(evaluate(input("UB", { UA: [0, 0], UB: [1, 1] }, { claims })).action).toEqual({ type: "join", channel: "C0P1" });
+  test("the DM partner joins once the huddle is announced", () => {
+    const h = huddles({ channel: "D0AB", participants: ["UA"] });
+    expect(evaluate(input("UB", pair, { huddles: h })).action).toEqual({ type: "join", channel: "D0AB" });
+  });
 
-    const huddles = new Map([["C0P1", { channel: "C0P1", participants: ["UA", "UB"] }]]);
-    const r = evaluate(input("UB", { UA: [0, 0], UB: [1, 1] }, { claims, huddles, current: { channel: "C0P1", managed: true } }));
-    expect(r.action).toEqual({ type: "none" });
+  test("host invites newcomers, newcomer tries to join", () => {
+    const pos = { ...pair, UC: [2, 2] } as Record<string, [number, number]>;
+    const h = huddles({ channel: "D0AB", participants: ["UA", "UB"] });
+    expect(evaluate(input("UA", pos, { huddles: h, current: { channel: "D0AB", managed: true } })).action).toEqual({
+      type: "invite",
+      channel: "D0AB",
+      users: ["UC"],
+    });
+    expect(evaluate(input("UB", pos, { huddles: h, current: { channel: "D0AB", managed: true } })).action).toEqual({
+      type: "none",
+    });
+    expect(evaluate(input("UC", pos, { huddles: h })).action).toEqual({ type: "join", channel: "D0AB" });
   });
 
   test("merging groups go to the bigger huddle", () => {
-    const claims = new Map([
-      ["C0P1", { channel: "C0P1", zone: "group", ts: `${NOW - 500}.0`, user: "UA" }],
-      ["C0P2", { channel: "C0P2", zone: "group", ts: `${NOW - 500}.0`, user: "UC" }],
-    ]);
-    const huddles = new Map([
-      ["C0P1", { channel: "C0P1", participants: ["UA", "UB"] }],
-      ["C0P2", { channel: "C0P2", participants: ["UC", "UD", "UE"] }],
-    ]);
     const pos = { UA: [0, 0], UB: [1, 0], UC: [3, 0], UD: [4, 0], UE: [5, 0] } as Record<string, [number, number]>;
-    const r = evaluate(input("UA", pos, { claims, huddles, current: { channel: "C0P1", managed: true } }));
-    expect(r.action).toEqual({ type: "join", channel: "C0P2" });
+    const h = huddles({ channel: "D0AB", participants: ["UA", "UB"] }, { channel: "G0CDE", participants: ["UC", "UD", "UE"] });
+    const r = evaluate(input("UA", pos, { huddles: h, current: { channel: "D0AB", managed: true } }));
+    expect(r.action).toEqual({ type: "join", channel: "G0CDE" });
+  });
+
+  test("a huddle with someone outside the zone is not ours", () => {
+    const h = huddles({ channel: "D0BX", participants: ["UB", "UX"] });
+    // UB is in an unrelated huddle; UA neither joins it nor rings UB.
+    expect(evaluate(input("UA", pair, { huddles: h })).action).toEqual({ type: "none" });
+  });
+
+  test("busy users are never rung", () => {
+    expect(evaluate(input("UA", pair, { busy: new Set(["UB"]) })).action).toEqual({ type: "none" });
   });
 
   test("walking away leaves a managed huddle only", () => {
-    expect(evaluate(input("UA", { UA: [0, 0] }, { current: { channel: "C0P1", managed: true } })).action).toEqual({ type: "leave" });
+    expect(evaluate(input("UA", { UA: [0, 0] }, { current: { channel: "D0AB", managed: true } })).action).toEqual({ type: "leave" });
     expect(evaluate(input("UA", { UA: [0, 0] }, { current: { channel: "D0DM", managed: false } })).action).toEqual({ type: "none" });
   });
 
-  test("personal area: second person starts, third joins", () => {
+  test("staying alone in my huddle keeps it and invites newcomers", () => {
+    const h = huddles({ channel: "D0AB", participants: ["UA"] });
+    const r = evaluate(input("UA", { UA: [0, 0], UC: [1, 0] }, { huddles: h, current: { channel: "D0AB", managed: true } }));
+    expect(r.action).toEqual({ type: "invite", channel: "D0AB", users: ["UC"] });
+  });
+});
+
+describe("evaluate: areas", () => {
+  test("personal area: second person triggers a DM huddle", () => {
     const pos = { UA: [100, 100], UB: [102, 102] } as Record<string, [number, number]>;
-    expect(evaluate(input("UA", pos)).action).toEqual({ type: "start", channel: "C0P1", claimZone: "area:UA" });
-    const claims = new Map([["C0P1", { channel: "C0P1", zone: "area:UA", ts: `${NOW - 1}.0`, user: "UA" }]]);
-    expect(evaluate(input("UC", { ...pos, UC: [104, 104] }, { claims })).action).toEqual({ type: "join", channel: "C0P1" });
+    expect(evaluate(input("UA", pos)).action).toEqual({ type: "start-dm", with: "UB" });
+    expect(evaluate(input("UB", pos)).action).toEqual({ type: "none" });
   });
 
   test("alone in an area does nothing", () => {
@@ -107,18 +126,11 @@ describe("evaluate", () => {
   });
 
   test("channel area uses the channel's huddle", () => {
-    expect(evaluate(input("UB", { UA: [201, 201], UB: [205, 205] })).action).toEqual({ type: "start", channel: "C0CHAN" });
-    const huddles = new Map([["C0CHAN", { channel: "C0CHAN", participants: ["UX"] }]]);
-    expect(evaluate(input("UB", { UB: [205, 205] }, { huddles })).action).toEqual({ type: "join", channel: "C0CHAN" });
-    expect(evaluate(input("UB", { UA: [201, 201], UB: [205, 205] }, { locked: new Set(["C0CHAN"]) })).action).toEqual({ type: "none" });
-  });
-
-  test("stale claims are ignored and their channel reused", () => {
-    const claims = new Map([["C0P1", { channel: "C0P1", zone: "group", ts: `${NOW - 600}.0`, user: "UZ" }]]);
-    expect(evaluate(input("UA", { UA: [0, 0], UB: [1, 1] }, { claims })).action).toEqual({
-      type: "start",
-      channel: "C0P1",
-      claimZone: "group",
+    expect(evaluate(input("UB", { UA: [201, 201], UB: [205, 205] })).action).toEqual({ type: "join", channel: "C0CHAN" });
+    const h = huddles({ channel: "C0CHAN", participants: ["UX"] });
+    expect(evaluate(input("UB", { UB: [205, 205] }, { huddles: h })).action).toEqual({ type: "join", channel: "C0CHAN" });
+    expect(evaluate(input("UB", { UA: [201, 201], UB: [205, 205] }, { locked: new Set(["C0CHAN"]) })).action).toEqual({
+      type: "none",
     });
   });
 });

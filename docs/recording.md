@@ -24,8 +24,14 @@ Times are seconds since the recorder started.
   private channel `temp`, start a huddle in `C0CNEVC1JAJ`, leave it.
 
 ## Still to record
-1. Join an already-running channel huddle (not start one), as a second user.
-2. Join a public channel's huddle as a non-member.
-3. Set yourself away/active: check the outgoing presence calls (`users.setPresence`?).
-4. Delete a message (`chat.delete` params, `message_deleted` frame).
-5. Start a huddle with the Ctrl+Shift+H shortcut (for join path A in the plan).
+
+Only one machine records, so each flow is done twice with roles swapped (partner uses normal Slack):
+
+1. **Send an invite** from inside a huddle (you invite the partner). Replaces the
+   `inviteToHuddle` placeholder.
+2. **Accept an invite** (partner invites you, you click Join). Confirms `acceptHuddleInvite`
+   and the incoming invite event name.
+3. **Knock**: ask to join a huddle in a private channel you're not in, via its link.
+4. **Approve a knock**: partner asks to join your huddle, you approve.
+5. **Join a DM huddle from the ring** (partner starts it in your DM).
+6. Delete a message (`chat.delete` params, `message_deleted` frame).

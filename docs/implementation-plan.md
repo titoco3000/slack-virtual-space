@@ -17,11 +17,16 @@ First implementation is in `src/`. Not yet run against a live workspace.
 - Huddle media uses **path B** (own Chime session via `amazon-chime-sdk-js` 3.33.0, the same
   version Slack's client reports). Path A remains the fallback if Slack reacts badly to the
   second "device" in the meeting.
-- Pool size is 10 channels (`#vs-huddle-01..10`), not 20.
+- **No pool channels.** Proximity and personal-area huddles happen in DMs (section 7). The only
+  channel the map creates is `#virtual-space`.
+- **Placeholders** (need the recordings in [recording.md](recording.md)):
+  `SlackApi.inviteToHuddle` throws `NotRecordedError`, so a third person can't yet join a DM
+  huddle; `acceptHuddleInvite` guesses `rooms.join`; the incoming invite event name is guessed
+  as `huddle_invite`.
 - Unverified assumptions to check first in a live test: token in `localConfig_v2`,
-  `conversations.join` and `chat.delete` params, `is_member` in `channels/search` results,
-  `message_deleted` event shape, tab rail selectors, and whether Slack shows our Chime
-  session as a second device.
+  `conversations.join`, `conversations.open` and `chat.delete` params, `is_member` in
+  `channels/search` results, `message_deleted` event shape, tab rail selectors, and whether
+  Slack shows our Chime session as a second device.
 
 ## 1. Requirements
 
@@ -45,7 +50,7 @@ app.slack.com tab
  │    hooks window.WebSocket and fetch, reads xoxc token, bridges events via postMessage
  └─ content.js      (world: ISOLATED)
       ├─ slack/      API client, RTM event bus, presence
-      ├─ state/      message protocol, store (users, areas, huddle claims)
+      ├─ state/      message protocol, store (positions, areas)
       ├─ map/        canvas renderer, camera, input, A* pathfinding
       ├─ huddle/     zone rules, proximity groups, join/leave driver
       └─ ui/         sidebar item, map view, edit mode, channel picker
@@ -76,15 +81,9 @@ app.slack.com tab
 
 ### Channels
 
-| Channel | Kind | Purpose |
-|---------|------|---------|
-| `#virtual-space` | public | State channel: positions, areas, huddle claims. Muted by users. |
-| `#vs-huddle-01` … `#vs-huddle-10` | public | Pool of channels that host proximity and personal-area huddles. A channel holds only one huddle at a time, hence the pool. |
-| any existing channel | public | Channel areas use the real channel's huddle. |
-
-Found by name on startup (`edgeapi channels/search`). If missing, the first user creates them
-(`conversations.create {name, is_private:false}`) and joins (`conversations.join`). All map
-users join all pool channels so they can join any huddle.
+One channel: `#virtual-space` (public, muted by users) holds positions and areas. Found by name
+on startup (`edgeapi channels/search`); the first user creates it (`conversations.create`).
+Channel areas use their real channel. Nothing else is created.
 
 ### Messages (one line, posted as the user; sent as a `rich_text` block like the web client does, read back from `text`)
 
@@ -92,10 +91,13 @@ users join all pool channels so they can join any huddle.
 |---------|---------|-------|-------------|
 | `MAP<x>,<y>` | Position | each user, exactly one | `chat.update` the same message |
 | `MAP<x>,<y>><tx>,<ty>` | Position + walk target | same message | same |
+| `...@<D/G/C id>` | Suffix: in this map huddle | same message | updated on join/leave |
+| `...@busy` | Suffix: in a huddle started outside the map | same message | same |
 | `AREA:<U id> <x>,<y>,5,5` | User's personal area | that user | `chat.update` |
 | `AREA:<C id> <x>,<y>,<w>,<h>` | Channel area | whoever last edited it | new message; newest `ts` per key wins |
-| `HUDDLE:<pool C id> area:<U id>` or `HUDDLE:<pool C id> group` | Pool channel claimed for a zone | huddle starter | `chat.delete` when the huddle ends |
 | `ITEM:<uuid> ...` (future) | Map item | last editor | same as channel areas |
+
+The huddle suffix is needed because a huddle in a DM is invisible to everyone outside that DM.
 
 Rules:
 - One `MAP` and one personal `AREA` message per user. Find them on load by author; create if
@@ -103,11 +105,9 @@ Rules:
 - Channel areas can be edited by anyone, but `chat.update` only works on your own messages,
   so an edit posts a new `AREA:<C id>` message. The newest message for that key wins.
   The editor deletes their own older copies to keep history small.
-- Parse with a strict regex; ignore anything else in the channel.
-- On load: page through `conversations.history` of `#virtual-space` (limit 200). Keep it
-  small by compaction (above), so a full read stays cheap.
-- Live: apply `message` (new), `message_changed` (key is `message.ts`; `previous_message`
-  also present) and `message_deleted` events for the state channel.
+- Parse with a strict regex; ignore anything else in the channel. Slack escapes `>` as `&gt;`.
+- On load: page through `conversations.history` of `#virtual-space` (limit 200).
+- Live: apply `message` (new), `message_changed` (key is `message.ts`) and `message_deleted`.
 
 ### Write rate
 
@@ -176,36 +176,36 @@ at the edge, stay in a group until distance > 4.
 
 ### Which huddle a zone uses
 
-| Zone | Huddle channel |
-|------|----------------|
-| `channel:<C>` | `<C>` itself |
-| `area:<U>` | a pool channel, recorded with `HUDDLE:<pool> area:<U>` |
-| `group` | a pool channel, recorded with `HUDDLE:<pool> group` |
+| Zone | Huddle |
+|------|--------|
+| `channel:<C>` | the channel's own huddle |
+| `area:<U>`, `group` | a DM (or group DM) huddle whose participants are all in the zone |
 
-Active huddles and their participants come from `edgeapi huddles/info {channel_ids}` on load
-and `sh_room_join` / `sh_room_leave` / `sh_room_update` events after that (`room.channels[0]`
-is the channel, `room.participants` the list).
+Known huddles = what Slack shows us (`sh_room_*`, `edgeapi huddles/info` for channel areas)
+plus what map users announce with the `@<channel>` suffix. A huddle with a participant outside
+the zone belongs to someone else's conversation and is ignored.
 
 ### Rules (run by each client for itself only)
 
-1. **Channel area:** on entering, if `<C>` has an active huddle, join it. Otherwise, if another
-   user is in the area, start one (`rooms.join` starts or joins). Alone and no huddle: do nothing;
-   when someone else enters, they start it.
-2. **Personal area:** same, with the zone's pool channel. If no claim exists, the starter picks
-   the first pool channel with no active huddle and no claim, posts the `HUDDLE:` claim, then
-   joins. Race: two claims for the same pool channel, the older `ts` wins and the other client
-   re-picks.
-3. **Proximity group:** if any member of my group is already in a huddle, join that huddle
-   (when members are in different huddles, join the one with the most participants, so merging
-   groups converge). Otherwise only the member with the lowest user ID starts one (pool claim as
-   above); the others join when they see its `sh_room_join`.
-4. **Leaving:** on leaving the zone, leave the huddle. Slack allows one huddle at a time, so
-   switching zones is leave then join.
-5. **Ending:** when the last participant leaves a pool huddle, that client deletes the
-   `HUDDLE:` claim. Clients also ignore claims whose channel has had no active huddle for 60 s.
-6. Debounce zone changes by about 500 ms so walking through an area doesn't join it.
+1. **Channel area:** if the channel has a huddle, join it (`rooms.join`). Otherwise, if another
+   (non-busy) user is in the area, `rooms.join` starts it; if two race, the second just joins.
+2. **Personal area or proximity group, huddle exists:** join it. In a DM you're a member of,
+   `rooms.join` works; otherwise it fails until a participant invites you, so the client
+   retries every 3 s.
+3. **Huddle exists and I'm its host** (lowest user ID among participants): invite zone members
+   who aren't in it, at most every 20 s per person. *Placeholder until recorded.*
+4. **No huddle yet:** the lowest user ID among the free zone members opens the DM with the
+   second lowest (`conversations.open`) and starts a huddle there. Starting a DM huddle rings
+   the other person (`pending_invitees` in the recording); their extension sees the `@D…`
+   suffix and joins with `rooms.join`.
+5. **Busy users** (`@busy`: in a normal Slack huddle) are never rung or invited, and a user in
+   such a huddle is never moved by the map.
+6. **Leaving:** on leaving the zone, leave. The huddle lives on in the DM for whoever stays.
+7. **Groups merging:** join the biggest zone huddle; its host invites the rest.
+8. **Manual Leave** suppresses auto-join until the user changes zone. Zone changes are
+   debounced by 500 ms.
 
-Private channels can't be joined by non-members: draw such channel areas as locked and skip rule 1.
+Private channels can't be joined by non-members: such channel areas are drawn locked.
 
 ### Joining and leaving inside the page (R8)
 
@@ -238,20 +238,23 @@ Both stay in the same tab, so R8 holds either way.
 | 3. Map view | Sidebar item, canvas, camera, minimap, avatars, areas | Map shows all online users at their `MAP` positions |
 | 4. Movement | Keys, click, A*, send/replay, interpolation | Two browsers see each other walk smoothly |
 | 5. Edit mode | Pencil, move own area, add/edit/delete channel areas | Edits show up for other users live |
-| 6. Huddles | Zones, proximity groups, pool claims, join/leave driver | All R6/R7 cases in the test matrix below pass with 3 accounts |
+| 6. Huddles | Zones, proximity groups, DM huddles, invites, join/leave driver | Test matrix cases 1-6 pass with 2 accounts; 7-8 after the invite recording |
 | 7. Polish | Settings (mute state channel, show away users), error toasts, reconnect handling, selector self-check | Survives a Slack reload and a WebSocket reconnect |
 | Future | Items/scenario editor (R9) | see below |
 
-### Huddle test matrix (manual, 3 accounts)
+### Huddle test matrix (manual)
 
-1. A and B walk within 2 tiles: one huddle in a pool channel, both in it.
-2. C walks up to them: C joins the same huddle.
-3. A walks away (> 4 tiles): A leaves; B and C stay.
-4. Two pairs in separate huddles merge: everyone ends up in the bigger one.
-5. A enters B's personal area while B is there: huddle starts; C entering joins it.
-6. A enters a channel area alone: nothing. B enters: huddle in that channel.
-7. A channel area already has a huddle started from normal Slack: entering joins it.
-8. Last person leaves a pool huddle: claim is deleted, pool channel is reused later.
+With 2 accounts:
+1. A and B walk within 2 tiles: A (lower ID) starts a huddle in the A–B DM, B joins.
+2. A walks away (> 4 tiles): A leaves; B stays alone in it, then leaves when A is gone.
+3. A enters B's personal area while B is there: same DM huddle.
+4. A enters a channel area alone: nothing. B enters: huddle in that channel.
+5. A channel area already has a huddle started from normal Slack: entering joins it.
+6. B is in a normal Slack huddle (`@busy`): A walking up to B does nothing.
+
+Needs 3 accounts and the invite recording:
+7. C walks up to A and B: A invites C, C joins.
+8. Two pairs in separate huddles merge: everyone ends up in the bigger one.
 
 ## 9. Future: items (R9)
 
@@ -271,6 +274,8 @@ Both stay in the same tab, so R8 holds either way.
 | Rate limits on `chat.update` | Target-based movement sync, throttled keyboard sync, back-off on `ratelimited` |
 | Intercepting `presence_sub` breaks Slack presence | Union, never replace; spike 0(d) verifies Slack's own presence still updates |
 | Huddle join path A not reachable | Path B (own Chime client) |
-| Concurrent edits to areas and claims | Newest-wins or oldest-wins rules above, clients converge from the same message log |
-| Pool channel "A huddle started" messages | Expected; users mute the pool channels |
+| Concurrent edits to areas | Newest-wins and first-come rules above, clients converge from the same message log |
+| "A huddle started" messages in DMs | Expected; one per huddle, in the DM of the two people who started it |
+| Invites and DM rings also ring Slack desktop/mobile | Only the extension tab auto-accepts; other devices will buzz |
+| Invite API not recorded | Placeholder; 3+ person DM huddles wait for the recording |
 | Slack ToS (automating the web client) | Internal use in own workspace only; not published on the Chrome Web Store |

@@ -11,23 +11,22 @@ describe("protocol", () => {
     expect(parse("MAP1,2&gt;30,40")).toEqual({ kind: "map", pos: { x: 1, y: 2 }, target: { x: 30, y: 40 } });
   });
 
-  test("parses areas and claims", () => {
+  test("parses the huddle suffix", () => {
+    expect(parse("MAP1,2@D07SLR76NF8")).toEqual({ kind: "map", pos: { x: 1, y: 2 }, huddle: { channel: "D07SLR76NF8" } });
+    expect(parse("MAP1,2&gt;3,4@busy")).toEqual({ kind: "map", pos: { x: 1, y: 2 }, target: { x: 3, y: 4 }, huddle: "busy" });
+  });
+
+  test("parses areas", () => {
     expect(parse("AREA:U073UCS51V5 10,20,5,5")).toEqual({
       kind: "area",
       key: "U073UCS51V5",
       rect: { x: 10, y: 20, w: 5, h: 5 },
     });
     expect(parse("AREA:C0CNEVC1JAJ deleted")).toEqual({ kind: "area", key: "C0CNEVC1JAJ", rect: null });
-    expect(parse("HUDDLE:C0POOL01 group")).toEqual({ kind: "huddle", channel: "C0POOL01", zone: "group" });
-    expect(parse("HUDDLE:C0POOL01 area:U073UCS51V5")).toEqual({
-      kind: "huddle",
-      channel: "C0POOL01",
-      zone: "area:U073UCS51V5",
-    });
   });
 
   test("ignores other text", () => {
-    for (const t of ["hello", "MAP12", "MAP-1,2", "MAP1,2>3", "AREA:U1 1,2,3", "HUDDLE:C0POOL01 lobby", "MAP12,412 extra"]) {
+    for (const t of ["hello", "MAP12", "MAP-1,2", "MAP1,2>3", "AREA:U1 1,2,3", "MAP1,2@nobody", "MAP12,412 extra"]) {
       expect(parse(t)).toBeNull();
     }
   });
@@ -38,7 +37,8 @@ describe("protocol", () => {
       { kind: "map", pos: { x: 5, y: 6 }, target: { x: 7, y: 8 } },
       { kind: "area", key: "C0123ABC", rect: { x: 1, y: 2, w: 10, h: 12 } },
       { kind: "area", key: "C0123ABC", rect: null },
-      { kind: "huddle", channel: "C0123ABC", zone: "group" },
+      { kind: "map", pos: { x: 5, y: 6 }, huddle: { channel: "G0123ABC" } },
+      { kind: "map", pos: { x: 5, y: 6 }, target: { x: 1, y: 1 }, huddle: "busy" },
     ];
     for (const m of msgs) expect(parse(serialize(m))).toEqual(m);
   });

@@ -13,16 +13,15 @@ export const PROXIMITY_LEAVE = 4;
 
 /** Zone changes must hold this long before a huddle is joined or left. */
 export const ZONE_DEBOUNCE_MS = 500;
-/** Claims for pool channels without an active huddle expire after this. */
-export const CLAIM_TTL_S = 60;
+/** Retry joining a huddle we may not be invited to yet. */
+export const JOIN_RETRY_MS = 3000;
+/** Don't invite the same person to the same huddle more often than this. */
+export const INVITE_RETRY_MS = 20_000;
 
 /** Keyboard walking speed. */
 export const STEPS_PER_SECOND = 8;
 /** Minimum interval between position updates while walking with the keyboard. */
 export const KEY_SYNC_INTERVAL_MS = 1500;
 
-/** Slack channel names. */
+/** The state channel: positions and areas. */
 export const STATE_CHANNEL = "virtual-space";
-export const POOL_PREFIX = "vs-huddle-";
-export const POOL_SIZE = 10;
-export const poolChannelName = (i: number) => `${POOL_PREFIX}${String(i + 1).padStart(2, "0")}`;

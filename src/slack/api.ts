@@ -4,6 +4,13 @@
  * Shapes come from the recordings in docs/http-api.md.
  */
 
+/** A call we know exists but haven't recorded yet. See docs/recording.md, "Still to record". */
+export class NotRecordedError extends Error {
+  constructor(readonly what: string) {
+    super(`${what} is not implemented yet (needs a recording)`);
+  }
+}
+
 export class SlackApiError extends Error {
   constructor(
     readonly method: string,
@@ -186,6 +193,33 @@ export class SlackApi {
     if (channelIds.length === 0) return [];
     const r = await this.edge<{ huddles: HuddleInfo[] }>("huddles/info", { channel_ids: channelIds });
     return r.huddles;
+  }
+
+  /**
+   * DM channel with a user (created if needed). Public API shape, not recorded from the web
+   * client: `conversations.open {users}` returns `channel.id`.
+   */
+  async openDm(user: string): Promise<string> {
+    const r = await this.call<{ channel: { id: string } }>("conversations.open", { users: user, return_im: true });
+    return r.channel.id;
+  }
+
+  /**
+   * PLACEHOLDER: invite users to the huddle I'm in.
+   * Needs recording 1 (send an invite from inside a huddle). Until then, people who walk up to a
+   * DM huddle they're not a member of can't get in.
+   */
+  async inviteToHuddle(_roomId: string, _channel: string, _users: string[]): Promise<void> {
+    throw new NotRecordedError("Inviting to a huddle");
+  }
+
+  /**
+   * PLACEHOLDER: accept a huddle invite. Needs recording 2 (accept an invite).
+   * Best guess until then: once invited, rooms.join on the huddle's channel lets us in, which is
+   * what the join retry in the app does anyway.
+   */
+  acceptHuddleInvite(channel: string): Promise<RoomsJoinResponse> {
+    return this.roomsJoin(channel);
   }
 
   /** Start or join the huddle in a channel. Media is up to the caller (Chime). */

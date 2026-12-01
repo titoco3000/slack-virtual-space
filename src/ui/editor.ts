@@ -28,7 +28,7 @@ export class EditPanel {
     const seq = ++this.searchSeq;
     const results = q.trim() ? await this.app.api.searchChannels(q.trim()).catch(() => []) : [];
     if (seq !== this.searchSeq) return;
-    this.results = results.filter((c) => !c.name.startsWith("vs-huddle-") && c.id !== this.app.stateChannel).slice(0, 12);
+    this.results = results.filter((c) => c.id !== this.app.stateChannel).slice(0, 12);
     this.renderResults();
   }
 
