@@ -9,7 +9,7 @@ import { clampToMap, rectsOverlap, type Point, type Rect } from "./map/geometry"
 import { Motion } from "./map/motion";
 import { randomFreeArea } from "./map/placement";
 import type { SlackEvent } from "./slack/bridge";
-import { SlackApiError, type FreeWilly, type SlackApi, type SlackMessage } from "./slack/api";
+import { SlackApiError, type FreeWilly, type SlackApi, type SlackMessage, type SlackUser } from "./slack/api";
 import { serialize, type HuddleTag, type StateMessage } from "./state/protocol";
 import { Store, validAreaRect, type Area, type RawMessage } from "./state/store";
 import {
@@ -37,6 +37,10 @@ export class App {
   readonly chime: ChimeHuddle;
   readonly presence = new Map<string, "active" | "away">();
   readonly users = new Map<string, UserInfo>();
+  /** Full workspace members (no bots, guests or deactivated accounts). */
+  readonly members = new Set<string>();
+  /** Members we already tried to give a temporary spot. */
+  private tempTried = new Set<string>();
   readonly motions = new Map<string, Motion>();
   readonly channelNames = new Map<string, string>();
   readonly locked = new Set<string>();
@@ -110,6 +114,7 @@ export class App {
     this.store.load(history.map(toRaw).filter((m): m is RawMessage => m !== null));
     for (const p of this.store.positions.values()) this.motions.set(p.user, new Motion(p.target ?? p.pos));
 
+    await this.loadMembers().catch((e) => console.warn("[virtual-space] users.list failed", e));
     await this.ensureOwnState();
     this.store.onChange(() => this.onStoreChange());
     this.onStoreChange();
@@ -117,6 +122,8 @@ export class App {
 
     setInterval(() => this.tick(performance.now()), 50);
     setInterval(() => void this.refreshHuddles().catch(() => {}), 60_000);
+    setInterval(() => void this.ensureTempUsers(), 5_000);
+    setInterval(() => void this.loadMembers().catch(() => {}), 10 * 60_000);
 
     this.ready = true;
     this.setStatus("");
@@ -133,8 +140,9 @@ export class App {
   private async ensureOwnState() {
     const areaTs = this.store.personalAreaTs(this.me);
     let area = this.store.areas.find((a) => a.key === this.me);
-    if (!area) {
-      const rect = randomFreeArea(this.store.areas.map((a) => a.rect));
+    if (!area || area.temp) {
+      // Someone gave me a temporary area before I ran the map: keep that spot.
+      const rect = area?.rect ?? randomFreeArea(this.store.areas.map((a) => a.rect));
       if (!rect) throw new Error("The map is full");
       const text = serialize({ kind: "area", key: this.me, rect });
       if (areaTs) await this.api.updateMessage(this.stateChannel, areaTs, text);
@@ -150,7 +158,7 @@ export class App {
     const known = this.store.positions.get(this.me);
     const start = known ? (known.target ?? known.pos) : areaCenter(area?.rect);
     this.motions.set(this.me, new Motion(start));
-    if (!known) await this.syncNow({ kind: "map", pos: start });
+    if (!known || known.temp) await this.syncNow({ kind: "map", pos: start });
   }
 
   private async postState(text: string): Promise<string> {
@@ -223,7 +231,7 @@ export class App {
       else motion.walkTo(p.target ?? p.pos, now);
     }
     const ids = [...this.store.positions.keys()];
-    this.postPresence(ids);
+    this.postPresence([...new Set([...ids, ...this.members])]);
     void this.loadUsers(ids);
     void this.loadChannelAreas();
   }
@@ -234,26 +242,70 @@ export class App {
     if (missing.length === 0) return;
     for (const id of missing) this.loadingUsers.add(id);
     try {
-      for (const u of await this.api.usersInfo(missing)) {
-        const info: UserInfo = {
-          id: u.id,
-          name: u.profile?.display_name || u.real_name || u.name,
-          color: `#${u.color ?? "888888"}`,
-        };
-        const src = avatarUrl(u.profile);
-        if (src) {
-          const img = new Image();
-          img.src = src;
-          img.onload = () => {
-            info.image = img;
-            this.emit();
-          };
-        }
-        this.users.set(u.id, info);
-      }
+      for (const u of await this.api.usersInfo(missing)) this.addUser(u);
       this.emit();
     } finally {
       for (const id of missing) this.loadingUsers.delete(id);
+    }
+  }
+
+  private addUser(u: SlackUser) {
+    const info: UserInfo = {
+      id: u.id,
+      name: u.profile?.display_name || u.real_name || u.name,
+      color: `#${u.color ?? "888888"}`,
+    };
+    const src = avatarUrl(u.profile);
+    if (src) {
+      const img = new Image();
+      img.src = src;
+      img.onload = () => {
+        info.image = img;
+        this.emit();
+      };
+    }
+    this.users.set(u.id, info);
+  }
+
+  private async loadMembers() {
+    const all = await this.api.usersList();
+    this.members.clear();
+    for (const u of all) {
+      if (u.deleted || u.is_bot || u.is_app_user || u.is_restricted || u.is_ultra_restricted || u.id === "USLACKBOT") continue;
+      this.members.add(u.id);
+      if (!this.users.has(u.id)) this.addUser(u);
+    }
+    this.postPresence([...new Set([...this.store.positions.keys(), ...this.members])]);
+    this.emit();
+  }
+
+  /**
+   * Online members who never ran the map get a temporary area and position (TMPAREA/TMPMAP) so
+   * they show up. One client does it: the lowest user ID among online map users.
+   */
+  private creatingTemps = false;
+  private async ensureTempUsers() {
+    if (!this.ready || this.creatingTemps) return;
+    const mapUsers = [...this.store.positions.values()].filter((p) => !p.temp && this.isOnline(p.user)).map((p) => p.user);
+    if (mapUsers.sort()[0] !== this.me) return;
+    const missing = [...this.members].filter(
+      (u) => u !== this.me && this.isOnline(u) && !this.store.positions.has(u) && !this.tempTried.has(u),
+    );
+    if (missing.length === 0) return;
+    this.creatingTemps = true;
+    try {
+      for (const u of missing) {
+        this.tempTried.add(u);
+        const existing = this.store.areas.find((a) => a.key === u);
+        const rect = existing?.rect ?? randomFreeArea(this.store.areas.map((a) => a.rect));
+        if (!rect) return;
+        if (!existing) await this.postState(serialize({ kind: "tmparea", user: u, rect }));
+        await this.postState(serialize({ kind: "tmpmap", user: u, pos: areaCenter(rect) }));
+      }
+    } catch (e) {
+      console.warn("[virtual-space] temporary users", e);
+    } finally {
+      this.creatingTemps = false;
     }
   }
 
@@ -438,7 +490,8 @@ export class App {
 
     const res = evaluate({
       me: this.me,
-      positions: this.onlinePositions(),
+      // People without the map can't join huddles by themselves; walking up to them does nothing.
+      positions: new Map([...this.onlinePositions()].filter(([u]) => !this.store.positions.get(u)?.temp)),
       areas: this.store.areas,
       huddles: this.knownHuddles(),
       busy: this.busyUsers(),
@@ -561,6 +614,22 @@ export class App {
       await this.api.updateMessage(this.stateChannel, ts, text);
       this.store.upsert({ ts, user: this.me, text });
     } else await this.postState(text);
+  }
+
+  /** Move someone's temporary area; their avatar moves with it while they have no MAP. */
+  async moveTempArea(user: string, rect: Rect) {
+    if (!this.canPlace(user, "user", rect)) throw new Error("That spot is taken");
+    const old = this.store.areas.find((a) => a.key === user)?.rect;
+    const pos = this.store.positions.get(user);
+    await this.postState(serialize({ kind: "tmparea", user, rect }));
+    if (pos?.temp) {
+      const next = old ? { x: pos.pos.x + rect.x - old.x, y: pos.pos.y + rect.y - old.y } : areaCenter(rect);
+      await this.postState(serialize({ kind: "tmpmap", user, pos: clampToMap(next) }));
+    }
+    for (const ts of this.store.supersededTempTs(this.me, user)) {
+      await this.api.deleteMessage(this.stateChannel, ts).catch(() => {});
+      this.store.remove(ts);
+    }
   }
 
   /** Create, move or (rect = null) delete a channel area. */

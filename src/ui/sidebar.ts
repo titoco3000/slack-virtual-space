@@ -100,6 +100,8 @@ export class Sidebar {
     this.layout();
     this.view.classList.toggle("vs-open", open);
     this.people.classList.toggle("vs-open", open);
+    // Slack still marks its last tab (Home, DMs…) as current; hide that while the map is open.
+    document.documentElement.classList.toggle("vs-map-open", open);
     this.onToggle(open);
     if (open) requestAnimationFrame(this.follow);
   }

@@ -87,6 +87,8 @@ async function main() {
       view?.recenter();
       if (user !== instance.me) instance.walkTo({ x: tile.x + 1, y: tile.y });
     });
+    // The Map item may have been opened while connecting.
+    view.setOpen(root.classList.contains("vs-open"));
     people.setOpen(root.classList.contains("vs-open"));
     new HuddleBar(instance);
     app = instance;

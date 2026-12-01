@@ -65,4 +65,25 @@ describe("Store", () => {
     s.load([msg("1.1", "UA1", "AREA:C0AAA 1,1,5,5"), msg("1.2", "UA1", "AREA:C0AAA 9,9,5,5")]);
     expect(s.supersededAreaTs("UA1", "C0AAA")).toEqual(["1.1"]);
   });
+
+  test("temporary position and area: anyone writes, newest wins, owner's own replace them", () => {
+    const s = new Store();
+    s.load([
+      msg("1.1", "UA1", "TMPAREA:UC1 10,10,5,5"),
+      msg("1.2", "UA1", "TMPMAP:UC1 12,12"),
+      msg("1.3", "UB1", "TMPAREA:UC1 20,20,5,5"),
+      msg("1.4", "UB1", "TMPMAP:UC1 22,22"),
+    ]);
+    expect(s.areas.find((a) => a.key === "UC1")).toMatchObject({ kind: "user", temp: true, rect: { x: 20, y: 20 } });
+    expect(s.positions.get("UC1")).toMatchObject({ pos: { x: 22, y: 22 }, temp: true });
+    expect(s.supersededTempTs("UA1", "UC1")).toEqual([]);
+
+    s.upsert(msg("2.1", "UC1", "AREA:UC1 40,40,5,5"));
+    s.upsert(msg("2.2", "UC1", "MAP41,41"));
+    expect(s.areas.find((a) => a.key === "UC1")).toMatchObject({ rect: { x: 40, y: 40 } });
+    expect(s.areas.find((a) => a.key === "UC1")?.temp).toBeUndefined();
+    expect(s.positions.get("UC1")?.temp).toBeUndefined();
+    s.upsert(msg("3.1", "UA1", "TMPMAP:UC1 1,1"));
+    expect(s.positions.get("UC1")?.pos).toEqual({ x: 41, y: 41 });
+  });
 });

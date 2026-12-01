@@ -95,6 +95,8 @@ Channel areas use their real channel. Nothing else is created.
 | `...@busy` | Suffix: in a huddle started outside the map | same message | same |
 | `AREA:<U id> <x>,<y>,5,5` | User's personal area | that user | `chat.update` |
 | `AREA:<C id> <x>,<y>,<w>,<h>` | Channel area | whoever last edited it | new message; newest `ts` per key wins |
+| `TMPMAP:<U id> <x>,<y>` | Position of an online member who never opened the map | any map user | new message; newest wins |
+| `TMPAREA:<U id> <x>,<y>,5,5` | Their temporary personal area | any map user | new message; newest wins |
 | `ITEM:<uuid> ...` (future) | Map item | last editor | same as channel areas |
 
 The huddle suffix is needed because a huddle in a DM is invisible to everyone outside that DM.
@@ -105,6 +107,13 @@ Rules:
 - Channel areas can be edited by anyone, but `chat.update` only works on your own messages,
   so an edit posts a new `AREA:<C id>` message. The newest message for that key wins.
   The editor deletes their own older copies to keep history small.
+- **Temporary users:** online full members (no bots, guests or deactivated accounts, from
+  `users.list`) without a `MAP` get a `TMPAREA` and a `TMPMAP` at its center, written by one
+  client: the lowest user ID among online map users. Anyone can move a temporary area in edit
+  mode; the avatar moves with it while the user has no `MAP`. The user's own `MAP`/`AREA` always
+  replace them, and on first use the extension keeps the temporary spot. Temporary users are
+  left out of the huddle rules (they can't join automatically, and walking up to them shouldn't
+  ring them).
 - Parse with a strict regex; ignore anything else in the channel. Slack escapes `>` as `&gt;`.
 - On load: page through `conversations.history` of `#virtual-space` (limit 200).
 - Live: apply `message` (new), `message_changed` (key is `message.ts`) and `message_deleted`.
@@ -123,9 +132,11 @@ client's limit is unknown). Movement sends:
 - Inject a **Map** button into Slack's left tab rail (next to Home, DMs, Activity). Find the
   rail by role/aria-label rather than class names; re-inject on `MutationObserver` when Slack
   re-renders.
-- Clicking it: mark the button active, hide Slack's main workspace view with a CSS class on a
-  stable ancestor, and mount our full-size view in its place. Clicking any other rail item
-  removes the class and unmounts. Slack's top search bar and the rail stay.
+- Clicking it fills Slack's two panels like a native tab: a people list over the sidebar panel
+  (`.p-view_contents--sidebar`) and the map over the primary panel
+  (`.p-view_contents--primary`). Our elements are laid over the panels (not rendered inside
+  Slack's React tree) and follow their size every frame while open. Slack's own active-tab
+  highlight is hidden while the map is open. Any other rail item closes the map.
 - Map rendering: Canvas 2D, tile size 24 px at zoom 1 (map = 24000 px), so draw only visible
   tiles. Camera follows own avatar; mouse wheel zooms (0.25x to 2x); a minimap in a corner
   shows the full 1000x1000 with areas and avatars.

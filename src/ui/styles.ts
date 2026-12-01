@@ -10,6 +10,8 @@ export const CSS = `
 }
 .vs-rail-button:hover .vs-rail-icon { background: rgba(255,255,255,.2); }
 .vs-rail-button.vs-active .vs-rail-icon { background: rgba(255,255,255,.3); }
+html.vs-map-open .p-tab_rail__button--active .p-tab_rail__button__icon { background: transparent !important; }
+html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight: 400 !important; }
 .vs-rail-floating {
   position: fixed; left: 12px; bottom: 12px; z-index: 10000; width: 56px;
   background: #4a154b; color: #fff; border-radius: 10px;

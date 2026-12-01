@@ -194,7 +194,7 @@ export class MapView {
         return;
       }
       const area = this.app.store.areaAt(t);
-      const editable = area && (area.kind === "channel" || area.key === this.app.me);
+      const editable = area && (area.kind === "channel" || area.key === this.app.me || area.temp);
       if (area && editable) {
         this.selected = area.key;
         this.panel.render();
@@ -250,7 +250,8 @@ export class MapView {
     } else if (d.kind === "move-area" || d.kind === "resize-area") {
       const same = d.rect.x === d.area.rect.x && d.rect.y === d.area.rect.y && d.rect.w === d.area.rect.w && d.rect.h === d.area.rect.h;
       if (same) return;
-      if (d.area.kind === "user") void save(this.app.moveOwnArea(d.rect));
+      if (d.area.kind === "user" && d.area.temp && d.area.key !== this.app.me) void save(this.app.moveTempArea(d.area.key, d.rect));
+      else if (d.area.kind === "user") void save(this.app.moveOwnArea(d.rect));
       else void save(this.app.saveChannelArea(d.area.key, d.rect));
     } else if (d.kind === "draw-area") {
       this.placing = null;
@@ -395,12 +396,15 @@ export class MapView {
     ctx.fillRect(p.x, p.y, ww, hh);
     ctx.lineWidth = this.selected === a.key ? 3 : isMine ? 2 : 1;
     ctx.strokeStyle = hexAlpha(base, 0.8);
+    // Temporary areas (owner hasn't opened the map) are dashed.
+    ctx.setLineDash(a.temp ? [6, 4] : []);
     if (inHuddle > 0) {
       const pulse = 0.5 + 0.5 * Math.sin(now / 300);
       ctx.strokeStyle = `rgba(43,172,118,${0.5 + pulse * 0.5})`;
       ctx.lineWidth = 3;
     }
     ctx.strokeRect(p.x, p.y, ww, hh);
+    ctx.setLineDash([]);
 
     if (this.zoom >= 0.4) {
       const locked = a.kind === "channel" && this.app.locked.has(a.key) ? " 🔒" : "";
@@ -479,9 +483,7 @@ function hexAlpha(hex: string, a: number) {
 }
 
 export function isDarkTheme() {
-  const bg = getComputedStyle(document.body).backgroundColor;
-  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(bg);
-  if (!m) return window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const [r, g, b] = [+m[1]!, +m[2]!, +m[3]!];
-  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+  if (document.body.classList.contains("sk-client-theme--dark")) return true;
+  if (document.body.classList.contains("sk-client-theme--light")) return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }

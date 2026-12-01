@@ -35,6 +35,10 @@ export interface SlackUser {
   color?: string;
   deleted?: boolean;
   is_bot?: boolean;
+  is_app_user?: boolean;
+  /** Guests. */
+  is_restricted?: boolean;
+  is_ultra_restricted?: boolean;
   profile?: { display_name?: string; real_name?: string; image_48?: string; image_72?: string; image_original?: string };
 }
 
@@ -180,6 +184,21 @@ export class SlackApi {
     });
     const members = new Set(r.member_channels ?? []);
     return r.results.map((c) => ({ ...c, is_member: c.is_member ?? members.has(c.id) }));
+  }
+
+  /** Every workspace member (public users.list; verified with the session token). */
+  async usersList(): Promise<SlackUser[]> {
+    const out: SlackUser[] = [];
+    let cursor = "";
+    for (let page = 0; page < 50; page++) {
+      const params: Record<string, string | number> = { limit: 200 };
+      if (cursor) params.cursor = cursor;
+      const r = await this.call<{ members: SlackUser[]; response_metadata?: { next_cursor?: string } }>("users.list", params);
+      out.push(...r.members);
+      cursor = r.response_metadata?.next_cursor ?? "";
+      if (!cursor) break;
+    }
+    return out;
   }
 
   async usersInfo(ids: string[]): Promise<SlackUser[]> {

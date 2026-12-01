@@ -15,6 +15,8 @@ export interface Position {
   pos: Point;
   target?: Point;
   huddle?: HuddleTag;
+  /** From a TMPMAP: the user hasn't run the map yet. */
+  temp?: boolean;
 }
 
 export interface Area {
@@ -23,6 +25,8 @@ export interface Area {
   rect: Rect;
   ts: string;
   author: string;
+  /** From a TMPAREA: anyone can move it until the owner places their own. */
+  temp?: boolean;
 }
 
 /** Compare Slack timestamps ("1796149209.682469") numerically. */
@@ -56,8 +60,16 @@ export function validAreaRect(kind: Area["kind"], r: Rect): boolean {
  * rejected edit falls back to the previous version of that area.
  */
 export function resolveAreas(messages: Parsed[]): Area[] {
-  const byKey = new Map<string, { ts: string; author: string; rect: Rect | null }[]>();
+  type Version = { ts: string; author: string; rect: Rect | null; temp?: boolean };
+  const byKey = new Map<string, Version[]>();
+  const temps = new Map<string, Version[]>();
   for (const { raw, msg } of messages) {
+    if (msg.kind === "tmparea") {
+      const list = temps.get(msg.user) ?? [];
+      list.push({ ts: raw.ts, author: raw.user, rect: msg.rect, temp: true });
+      temps.set(msg.user, list);
+      continue;
+    }
     if (msg.kind !== "area") continue;
     // Only the owner can place a personal area.
     if (isUserKey(msg.key) && raw.user !== msg.key) continue;
@@ -65,6 +77,8 @@ export function resolveAreas(messages: Parsed[]): Area[] {
     list.push({ ts: raw.ts, author: raw.user, rect: msg.rect });
     byKey.set(msg.key, list);
   }
+  // A temporary area counts only while its owner has no area of their own.
+  for (const [user, list] of temps) if (!byKey.has(user)) byKey.set(user, list);
   const keys = [...byKey.entries()].map(([key, versions]) => {
     versions.sort((a, b) => compareTs(b.ts, a.ts));
     return { key, versions };
@@ -78,7 +92,7 @@ export function resolveAreas(messages: Parsed[]): Area[] {
       if (v.rect === null) break; // deleted; older versions don't come back
       if (!validAreaRect(kind, v.rect)) continue;
       if (accepted.some((a) => rectsOverlap(a.rect, v.rect!))) continue;
-      accepted.push({ key, kind, rect: v.rect, ts: v.ts, author: v.author });
+      accepted.push({ key, kind, rect: v.rect, ts: v.ts, author: v.author, ...(v.temp ? { temp: true } : {}) });
       break;
     }
   }
@@ -137,6 +151,16 @@ export class Store {
     return own.slice(1).map((p) => p.raw.ts);
   }
 
+  /** Older TMPMAP/TMPAREA messages by `author` about `user`, safe to delete. */
+  supersededTempTs(author: string, user: string): string[] {
+    const out: string[] = [];
+    for (const kind of ["tmpmap", "tmparea"] as const) {
+      const own = this.ownMessages(author, kind).filter((p) => "user" in p.msg && p.msg.user === user);
+      out.push(...own.slice(1).map((p) => p.raw.ts));
+    }
+    return out;
+  }
+
   areaAt(p: Point): Area | undefined {
     return this.areas.find(
       (a) => p.x >= a.rect.x && p.y >= a.rect.y && p.x < a.rect.x + a.rect.w && p.y < a.rect.y + a.rect.h,
@@ -152,6 +176,13 @@ export class Store {
       const prev = positions.get(raw.user);
       if (prev && compareTs(prev.ts, raw.ts) > 0) continue;
       positions.set(raw.user, { user: raw.user, ts: raw.ts, pos: msg.pos, target: msg.target, huddle: msg.huddle });
+    }
+    // Temporary positions, newest wins, only for users with no MAP of their own.
+    for (const { raw, msg } of all) {
+      if (msg.kind !== "tmpmap") continue;
+      const prev = positions.get(msg.user);
+      if (prev && (!prev.temp || compareTs(prev.ts, raw.ts) > 0)) continue;
+      positions.set(msg.user, { user: msg.user, ts: raw.ts, pos: msg.pos, temp: true });
     }
     this.positions = positions;
 

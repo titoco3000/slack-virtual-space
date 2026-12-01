@@ -50,6 +50,7 @@ export class PeoplePanel {
       const area = zone && this.app.store.areas.find((a) => zone.endsWith(`:${a.key}`));
       if (area) parts.push(area.kind === "user" && area.key === user ? "In their area" : `In ${this.app.areaName(area)}`);
     }
+    if (pos?.temp) parts.splice(0, parts.length, "Hasn't opened the map");
     if (pos?.huddle === "busy") parts.push("In a Slack huddle");
     else if (pos?.huddle) parts.push("In a huddle");
     return parts.join(" · ");
@@ -61,7 +62,12 @@ export class PeoplePanel {
     const name = (u: string) => this.app.users.get(u)?.name ?? u;
     const people = [...this.app.store.positions.keys()]
       .filter((u) => !q || name(u).toLowerCase().includes(q))
-      .sort((a, b) => Number(this.app.isOnline(b)) - Number(this.app.isOnline(a)) || name(a).localeCompare(name(b)));
+      .sort(
+        (a, b) =>
+          Number(b === this.app.me) - Number(a === this.app.me) ||
+          Number(this.app.isOnline(b)) - Number(this.app.isOnline(a)) ||
+          name(a).localeCompare(name(b)),
+      );
 
     const row = (u: string) => {
       const info = this.app.users.get(u);
