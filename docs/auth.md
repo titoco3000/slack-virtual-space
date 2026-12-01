@@ -6,10 +6,12 @@
 - A content script on `app.slack.com` gets both for free: the cookie is sent automatically on
   same-origin requests, and the token is in `localStorage["localConfig_v2"]`
   (`teams[<team_id>].token`). *Not confirmed in this recording; verify before relying on it.*
-- CORS (checked 2026-12-01): `<workspace>.slack.com/api/*` returns `Access-Control-Allow-Origin: *`
-  with no `Allow-Credentials`, so it must be called **without** cookies (`credentials: "omit"`);
-  a credentialed request fails with "Failed to fetch". `edgeapi.slack.com` returns
-  `Allow-Origin: https://app.slack.com` with `Allow-Credentials: true`.
+- CORS (checked 2026-12-01 in the browser): `<workspace>.slack.com/api/*` only allows a
+  credentialed request from `app.slack.com` when the URL has **`_x_gantry=true`**. Without it the
+  response is `Access-Control-Allow-Origin: *`: a credentialed request fails ("Failed to fetch")
+  and one without cookies gets `invalid_auth`, since the xoxc token needs the `d` cookie. Slack's
+  own client uses XHR with `withCredentials = true` and that query param.
+  `edgeapi.slack.com` always allows credentials for `https://app.slack.com`.
 - Workspace API host: `https://<workspace>.slack.com/api/<method>`. Requests also carry
   `slack_route=<team_id>` and `_x_*` tracing params (`_x_reason`, `_x_mode=online`,
   `_x_app_name=client`, `_x_sonic=true`). They look optional for most methods; untested.

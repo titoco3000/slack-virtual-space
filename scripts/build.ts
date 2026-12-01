@@ -10,7 +10,7 @@ async function build() {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const result = await Bun.build({
-    entrypoints: [`${root}src/content.ts`, `${root}src/main-world.ts`],
+    entrypoints: [`${root}src/content.ts`, `${root}src/main-world.ts`, `${root}src/background.ts`],
     outdir: out,
     target: "browser",
     format: "iife",

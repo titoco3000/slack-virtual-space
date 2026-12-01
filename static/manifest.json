@@ -5,15 +5,26 @@
   "description": "A 2D office map inside Slack. Walk up to people to start a huddle.",
   "content_scripts": [
     {
-      "matches": ["https://app.slack.com/client/*"],
-      "js": ["main-world.js"],
+      "matches": [
+        "https://app.slack.com/client/*"
+      ],
+      "js": [
+        "main-world.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://app.slack.com/client/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://app.slack.com/client/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
 }

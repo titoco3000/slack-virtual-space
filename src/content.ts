@@ -25,6 +25,14 @@ window.addEventListener("message", (e: MessageEvent<MainToContent>) => {
   else early.push(e.data.event);
 });
 
+// Dev: `window.postMessage({ source: "vs-dev", type: "reload" })` reloads the extension from dist/
+// and then the page.
+window.addEventListener("message", (e: MessageEvent<{ source?: string; type?: string }>) => {
+  if (e.source !== window || e.data?.source !== "vs-dev" || e.data.type !== "reload") return;
+  void chrome.runtime.sendMessage({ type: "vs-dev-reload" });
+  setTimeout(() => location.reload(), 1000);
+});
+
 const toMain = (msg: Omit<ContentToMain, "source">) => window.postMessage({ source: FROM_CONTENT, ...msg }, location.origin);
 
 async function waitForBody() {

@@ -81,10 +81,11 @@ export class SlackApi {
       for (const [k, v] of Object.entries(params)) body.set(k, String(v));
       body.set("_x_mode", "online");
       body.set("_x_app_name", "client");
-      const url = `${this.baseUrl}api/${method}?slack_route=${this.teamId}&_x_app_name=client`;
-      // The workspace API answers `Access-Control-Allow-Origin: *` without allowing credentials,
-      // so cookies must not be sent (the token in the body authenticates). edgeapi is different.
-      const res = await fetch(url, { method: "POST", body, credentials: "omit" });
+      // `_x_gantry=true` is what makes the workspace API answer with credentialed CORS for
+      // app.slack.com; without it the response is `Allow-Origin: *` and the d cookie can't be sent
+      // (auth fails with invalid_auth, or the browser blocks the request).
+      const url = `${this.baseUrl}api/${method}?slack_route=${this.teamId}&_x_gantry=true&_x_app_name=client`;
+      const res = await fetch(url, { method: "POST", body, credentials: "include" });
       const json = (await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }))) as { ok: boolean; error?: string };
       if (json.ok) return json as T;
       if ((json.error === "ratelimited" || res.status === 429) && attempt < 3) {
