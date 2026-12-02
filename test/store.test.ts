@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { rectsOverlap } from "../src/map/geometry";
 import { compareTs, Store } from "../src/state/store";
 
 const msg = (ts: string, user: string, text: string) => ({ ts, user, text });
@@ -41,14 +42,14 @@ describe("Store", () => {
   test("channel area: newest edit wins, rejected edit falls back, delete removes", () => {
     const s = new Store();
     s.load([
-      msg("1.1", "UA1", "AREA:C0AAA 100,100,10,10"),
-      msg("1.2", "UB1", "AREA:C0AAA 200,200,10,10"),
+      msg("1.1", "UA1", "AREA:C0AAA 20,20,10,10"),
+      msg("1.2", "UB1", "AREA:C0AAA 40,40,10,10"),
     ]);
-    expect(s.areas[0]?.rect).toEqual({ x: 200, y: 200, w: 10, h: 10 });
+    expect(s.areas[0]?.rect).toEqual({ x: 40, y: 40, w: 10, h: 10 });
 
-    s.upsert(msg("1.3", "UB1", "AREA:UB1 300,300,5,5"));
-    s.upsert(msg("1.4", "UA1", "AREA:C0AAA 298,298,10,10")); // overlaps UB1's area
-    expect(s.areas.find((a) => a.key === "C0AAA")?.rect).toEqual({ x: 200, y: 200, w: 10, h: 10 });
+    s.upsert(msg("1.3", "UB1", "AREA:UB1 60,60,5,5"));
+    s.upsert(msg("1.4", "UA1", "AREA:C0AAA 58,58,10,10")); // overlaps UB1's area
+    expect(s.areas.find((a) => a.key === "C0AAA")?.rect).toEqual({ x: 40, y: 40, w: 10, h: 10 });
 
     s.upsert(msg("1.5", "UA1", "AREA:C0AAA deleted"));
     expect(s.areas.find((a) => a.key === "C0AAA")).toBeUndefined();
@@ -85,5 +86,30 @@ describe("Store", () => {
     expect(s.positions.get("UC1")?.temp).toBeUndefined();
     s.upsert(msg("3.1", "UA1", "TMPMAP:UC1 1,1"));
     expect(s.positions.get("UC1")?.pos).toEqual({ x: 41, y: 41 });
+  });
+
+  test("old map areas and positions are scaled in and shifted off taken spots", () => {
+    const s = new Store();
+    s.load([
+      msg("1.1", "UA1", "AREA:UA1 500,500,5,5"), // offline owner, never rewrites it
+      msg("1.2", "UB1", "AREA:UB1 502,502,5,5"), // scales onto the same spot
+      msg("1.3", "UC1", "AREA:UC1 100,100,5,5"), // fits the new map: kept
+      msg("1.4", "UD1", "TMPAREA:UE1 900,100,5,5"),
+      msg("1.5", "UA1", "MAP502,502>990,990"),
+    ]);
+    const a = (k: string) => s.areas.find((x) => x.key === k);
+    expect(a("UA1")).toMatchObject({ rect: { x: 95, y: 95, w: 5, h: 5 }, moved: true }); // 100,100 is taken
+    expect(a("UC1")?.rect).toEqual({ x: 100, y: 100, w: 5, h: 5 }); // current areas win the spot
+    expect(a("UA1")!.rect).not.toEqual(a("UC1")!.rect);
+    expect(a("UB1")?.moved).toBe(true);
+    expect(a("UE1")).toMatchObject({ temp: true, moved: true, rect: { x: 180, y: 20 } });
+    for (const x of s.areas) for (const y of s.areas) if (x !== y) expect(rectsOverlap(x.rect, y.rect)).toBe(false);
+    expect(s.positions.get("UA1")).toMatchObject({ pos: { x: 100, y: 100 }, target: { x: 198, y: 198 }, moved: true });
+
+    // Rewriting a moved area where it is shown keeps it there.
+    const shown = a("UB1")!.rect;
+    s.upsert(msg("2.1", "UB1", `AREA:UB1 ${shown.x},${shown.y},5,5`));
+    expect(a("UB1")).toMatchObject({ rect: shown });
+    expect(a("UB1")?.moved).toBeUndefined();
   });
 });

@@ -7,7 +7,7 @@ import { evaluate, hostOf, type Action, type ActiveHuddle, type ZoneKey } from "
 import { HuddleTracker } from "./huddle/tracker";
 import { clampToMap, rectsOverlap, type Point, type Rect } from "./map/geometry";
 import { Motion } from "./map/motion";
-import { randomFreeArea } from "./map/placement";
+import { centerFreeArea } from "./map/placement";
 import type { SlackEvent } from "./slack/bridge";
 import { SlackApiError, type FreeWilly, type SlackApi, type SlackMessage, type SlackUser } from "./slack/api";
 import { serialize, type HuddleTag, type StateMessage } from "./state/protocol";
@@ -16,6 +16,7 @@ import {
   JOIN_RETRY_MS,
   KNOCK_RETRY_MS,
   KEY_SYNC_INTERVAL_MS,
+  MAP_SIZE,
   PERSONAL_AREA_SIZE,
   STATE_CHANNEL,
   ZONE_DEBOUNCE_MS,
@@ -140,9 +141,10 @@ export class App {
   private async ensureOwnState() {
     const areaTs = this.store.personalAreaTs(this.me);
     let area = this.store.areas.find((a) => a.key === this.me);
-    if (!area || area.temp) {
-      // Someone gave me a temporary area before I ran the map: keep that spot.
-      const rect = area?.rect ?? randomFreeArea(this.store.areas.map((a) => a.rect));
+    if (!area || area.temp || area.moved) {
+      // Someone gave me a temporary area before I ran the map, or my area was written for the
+      // old, bigger map: keep the spot it is shown at.
+      const rect = area?.rect ?? centerFreeArea(this.store.areas.map((a) => a.rect));
       if (!rect) throw new Error("The map is full");
       const text = serialize({ kind: "area", key: this.me, rect });
       if (areaTs) await this.api.updateMessage(this.stateChannel, areaTs, text);
@@ -158,7 +160,7 @@ export class App {
     const known = this.store.positions.get(this.me);
     const start = known ? (known.target ?? known.pos) : areaCenter(area?.rect);
     this.motions.set(this.me, new Motion(start));
-    if (!known || known.temp) await this.syncNow({ kind: "map", pos: start });
+    if (!known || known.temp || known.moved) await this.syncNow({ kind: "map", pos: start });
   }
 
   private async postState(text: string): Promise<string> {
@@ -281,13 +283,16 @@ export class App {
 
   /**
    * Online members who never ran the map get a temporary area and position (TMPAREA/TMPMAP) so
-   * they show up. One client does it: the lowest user ID among online map users.
+   * they show up. One client does it: the lowest user ID among online map users. That client also
+   * rewrites channel and temporary areas left from the old, bigger map where they are shown.
+   * Personal areas only their owner can rewrite; until then everyone shows them at the same spot.
    */
   private creatingTemps = false;
   private async ensureTempUsers() {
     if (!this.ready || this.creatingTemps) return;
     const mapUsers = [...this.store.positions.values()].filter((p) => !p.temp && this.isOnline(p.user)).map((p) => p.user);
     if (mapUsers.sort()[0] !== this.me) return;
+    await this.rewriteMovedAreas();
     const missing = [...this.members].filter(
       (u) => u !== this.me && this.isOnline(u) && !this.store.positions.has(u) && !this.tempTried.has(u),
     );
@@ -297,13 +302,34 @@ export class App {
       for (const u of missing) {
         this.tempTried.add(u);
         const existing = this.store.areas.find((a) => a.key === u);
-        const rect = existing?.rect ?? randomFreeArea(this.store.areas.map((a) => a.rect));
+        const rect = existing?.rect ?? centerFreeArea(this.store.areas.map((a) => a.rect));
         if (!rect) return;
         if (!existing) await this.postState(serialize({ kind: "tmparea", user: u, rect }));
         await this.postState(serialize({ kind: "tmpmap", user: u, pos: areaCenter(rect) }));
       }
     } catch (e) {
       console.warn("[virtual-space] temporary users", e);
+    } finally {
+      this.creatingTemps = false;
+    }
+  }
+
+  private async rewriteMovedAreas() {
+    const moved = this.store.areas.filter((a) => a.moved && (a.kind === "channel" || a.temp));
+    const temps = [...this.store.positions.values()].filter((p) => p.temp && p.moved);
+    if (moved.length === 0 && temps.length === 0) return;
+    this.creatingTemps = true;
+    try {
+      for (const a of moved) {
+        if (a.kind === "channel") await this.saveChannelArea(a.key, a.rect);
+        else await this.moveTempArea(a.key, a.rect);
+      }
+      for (const p of temps) {
+        if (moved.some((a) => a.key === p.user)) continue; // moveTempArea rewrote it
+        await this.postState(serialize({ kind: "tmpmap", user: p.user, pos: p.pos }));
+      }
+    } catch (e) {
+      console.warn("[virtual-space] rewriting old areas", e);
     } finally {
       this.creatingTemps = false;
     }
@@ -656,6 +682,6 @@ function avatarUrl(p?: { image_72?: string; image_48?: string; image_original?: 
 const tagKey = (t: HuddleTag | undefined) => (t === undefined ? "" : t === "busy" ? "busy" : t.channel);
 
 function areaCenter(rect: Rect | undefined): Point {
-  if (!rect) return { x: 500, y: 500 };
+  if (!rect) return { x: MAP_SIZE / 2, y: MAP_SIZE / 2 };
   return { x: rect.x + Math.floor(PERSONAL_AREA_SIZE / 2), y: rect.y + Math.floor(PERSONAL_AREA_SIZE / 2) };
 }

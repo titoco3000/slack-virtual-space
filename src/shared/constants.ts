@@ -1,5 +1,7 @@
 /** Office size in tiles (square). */
-export const MAP_SIZE = 1000;
+export const MAP_SIZE = 200;
+/** Size of the map before it shrank. Coordinates written for it are scaled down on read. */
+export const LEGACY_MAP_SIZE = 1000;
 /** Side of a user's personal area in tiles. */
 export const PERSONAL_AREA_SIZE = 5;
 /** Channel area size limits in tiles. */

@@ -1,7 +1,7 @@
 # Implementation plan
 
 Build a Chrome extension (Manifest V3) that adds a **Map** item to the Slack web client's
-sidebar. The Map view shows a 1000x1000 tile office with every online user and every area.
+sidebar. The Map view shows a 200x200 tile office with every online user and every area.
 Walking around starts, joins and leaves huddles. All shared state lives in Slack messages, so
 there is no backend.
 
@@ -33,8 +33,8 @@ First implementation is in `src/`. Not yet run against a live workspace.
 | # | Requirement |
 |---|-------------|
 | R1 | New sidebar item **Map**. Clicking it replaces the main view, like Home or Activity do. |
-| R2 | Map shows all online users (avatars) and all areas on a 1000x1000 tile grid. |
-| R3 | Each user gets a random free 5x5 area on first use. |
+| R2 | Map shows all online users (avatars) and all areas on a 200x200 tile grid. |
+| R3 | Each user gets a free 5x5 area on first use, as close to the map center as possible. |
 | R4 | Pencil icon opens edit mode: move own area, add a channel area, edit a channel area. |
 | R5 | Movement: arrow keys, WASD, or click a destination tile (avatar pathfinds there). |
 | R6 | Two avatars less than 3 tiles apart (outside areas) start a public huddle. |
@@ -139,7 +139,7 @@ client's limit is unknown). Movement sends:
   highlight is hidden while the map is open. Any other rail item closes the map.
 - Map rendering: Canvas 2D, tile size 24 px at zoom 1 (map = 24000 px), so draw only visible
   tiles. Camera follows own avatar; mouse wheel zooms (0.25x to 2x); a minimap in a corner
-  shows the full 1000x1000 with areas and avatars.
+  shows the full 200x200 with areas and avatars.
 - Layers: floor grid, areas (personal: owner's color + name; channel: `#name` label + member
   count), huddle indicators (pulsing outline when a zone has an active huddle, with participant
   faces), avatars (`image_48` from `edgeapi users/info`, name on hover), own path preview.
@@ -147,8 +147,8 @@ client's limit is unknown). Movement sends:
 
 ## 5. Personal areas and edit mode (R3, R4)
 
-- **First use:** if the user has no `AREA:<U id>` message, pick a random 5x5 rectangle inside
-  the map that overlaps no existing area (retry random spots, then scan). Post it. If two users
+- **First use:** if the user has no `AREA:<U id>` message, pick the free 5x5 rectangle closest
+  to the map center (rings of growing distance, random among the nearest ring). Post it. If two users
   race to the same spot, the older `ts` keeps it and the other client re-rolls.
 - **Pencil icon** (top-right of the map view) toggles edit mode:
   - Drag own area to a new spot (snaps to tiles; red if overlapping or out of bounds).
@@ -164,7 +164,7 @@ client's limit is unknown). Movement sends:
 
 - **Keyboard:** arrows and WASD move one tile per step (about 8 tiles/s held). Only active when
   the map view has focus, so Slack's composer and shortcuts keep working.
-- **Click:** A* on the 1000x1000 grid, 8-directional, binary-heap open set. No obstacles yet,
+- **Click:** A* on the 200x200 grid, 8-directional, binary-heap open set. No obstacles yet,
   so paths are near-straight; walls/items later become blocked tiles. Cap the search (e.g.
   200k nodes) and fall back to a straight line.
 - Avatars do not block each other. Area borders are walkable.

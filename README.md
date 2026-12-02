@@ -40,6 +40,6 @@ Layout:
 | `src/app.ts` | Orchestrator: state channel, presence, motion, position sync, huddle rules loop, area edits |
 | `src/slack/` | Internal API client and page bridge |
 | `src/state/` | Message protocol and store (newest/oldest-wins resolution) |
-| `src/map/` | Geometry, A*, motion, random area placement |
+| `src/map/` | Geometry, A*, motion, area placement |
 | `src/huddle/` | Rules (zones, proximity, DM huddles, invites), huddle tracker, Chime media |
 | `src/ui/` | Rail item, canvas map view, edit panel, huddle bar |
