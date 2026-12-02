@@ -16,8 +16,9 @@ async function build() {
     format: "iife",
     minify: true,
     sourcemap: "linked",
-    // The Chime SDK bundles AWS SDK code that reads process.env; there is no `process` in a page.
-    define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+    // The Chime SDK bundles AWS SDK code that reads process.env and Node's `global`; a page has
+    // neither (`"document" in global` threw on huddle join).
+    define: { "process.env.NODE_ENV": '"production"', "process.env": "{}", global: "globalThis" },
   });
   if (!result.success) {
     for (const log of result.logs) console.error(log);

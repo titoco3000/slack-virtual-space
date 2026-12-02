@@ -3,6 +3,7 @@
  * the API client from the page's session, receives realtime events from main-world.ts and mounts
  * the map. Startup errors are shown inside the Map view.
  */
+import "./shims/process";
 import { App } from "./app";
 import { FROM_CONTENT, FROM_MAIN, type ContentToMain, type MainToContent, type SlackEvent } from "./slack/bridge";
 import { connect } from "./slack/api";
