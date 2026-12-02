@@ -29,11 +29,18 @@ html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight:
   --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
 }
 .vs-view.vs-open { display: block; }
+/*
+ * Slack's sidebar resize handle sits on the seam between the sidebar and primary panels, under
+ * our overlays. Both overlays let clicks through a thin strip along that seam (the container
+ * ignores the pointer, its contents stop short of the seam) so the handle still works.
+ */
+.vs-view, .vs-people { pointer-events: none; }
+.vs-view > *, .vs-people > * { pointer-events: auto; }
 
 /* Map sidebar over Slack's sidebar panel. Shares the map's theme variables. */
 .vs-people {
   position: fixed; z-index: 9000; overflow: hidden; display: none; flex-direction: column;
-  background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box;
+  background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box; padding-right: 6px;
   font: 15px/1.4 Lato, "Helvetica Neue", sans-serif;
   --vs-panel: #fff; --vs-text: #1d1c1d; --vs-border: rgba(29,28,29,.13); --vs-muted: #616061;
   --vs-hover: rgba(29,28,29,.06);
@@ -67,7 +74,7 @@ html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight:
 .vs-person-text { display: flex; flex-direction: column; min-width: 0; }
 .vs-person-text b, .vs-person-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vs-person-text small { color: var(--vs-muted); font-size: 13px; }
-.vs-view canvas.vs-main { display: block; width: 100%; height: 100%; outline: none; }
+.vs-view canvas.vs-main { display: block; width: calc(100% - 4px); height: 100%; margin-left: 4px; outline: none; }
 .vs-view canvas.vs-main.vs-edit { cursor: crosshair; }
 
 .vs-toolbar {
