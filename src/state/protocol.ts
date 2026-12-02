@@ -4,7 +4,7 @@ import type { Point, Rect } from "../map/geometry";
  * Shared state lives in one Slack channel as one-line messages:
  *
  *   MAP<x>,<y>                     position
- *   MAP<x>,<y>><tx>,<ty>           position + walk target (others replay the path)
+ *   MAP<x>,<y>><tx>,<ty>           position + walk target (older clients; read only)
  *   ...@<C|D|G id>                 suffix: in that map huddle
  *   ...@busy                       suffix: in a huddle started outside the map
  *   AREA:<U|C id> <x>,<y>,<w>,<h>  personal area (U) or channel area (C)

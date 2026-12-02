@@ -90,7 +90,7 @@ Channel areas use their real channel. Nothing else is created.
 | Message | Meaning | Owner | Update rule |
 |---------|---------|-------|-------------|
 | `MAP<x>,<y>` | Position | each user, exactly one | `chat.update` the same message |
-| `MAP<x>,<y>><tx>,<ty>` | Position + walk target | same message | same |
+| `MAP<x>,<y>><tx>,<ty>` | Position + walk target (older clients; read only) | same message | same |
 | `...@<D/G/C id>` | Suffix: in this map huddle | same message | updated on join/leave |
 | `...@busy` | Suffix: in a huddle started outside the map | same message | same |
 | `AREA:<U id> <x>,<y>,5,5` | User's personal area | that user | `chat.update` |
@@ -111,9 +111,9 @@ Rules:
   `users.list`) without a `MAP` get a `TMPAREA` and a `TMPMAP` at its center, written by one
   client: the lowest user ID among online map users. Anyone can move a temporary area in edit
   mode; the avatar moves with it while the user has no `MAP`. The user's own `MAP`/`AREA` always
-  replace them, and on first use the extension keeps the temporary spot. Temporary users are
-  left out of the huddle rules (they can't join automatically, and walking up to them shouldn't
-  ring them).
+  replace them, and on first use the extension keeps the temporary spot. In the huddle rules
+  temporary users count as zone members but never act: a map user starts the DM huddle and
+  Slack rings them as a normal huddle call. They never host and don't start channel huddles.
 - Parse with a strict regex; ignore anything else in the channel. Slack escapes `>` as `&gt;`.
 - On load: page through `conversations.history` of `#virtual-space` (limit 200).
 - Live: apply `message` (new), `message_changed` (key is `message.ts`) and `message_deleted`.
@@ -122,8 +122,9 @@ Rules:
 
 Message edits are rate-limited (public `chat.update` is Tier 3, about 50 per minute; the web
 client's limit is unknown). Movement sends:
-- On click-to-walk: one update with the target (`MAP x,y>tx,ty`). Other clients run the same
-  A* and animate the walk, so no updates are needed while walking.
+- On click-to-walk: one update with the destination only (`MAP tx,ty`), as if teleported. Other
+  clients walk the avatar there from where they last saw it, so no updates are needed while
+  walking.
 - On keyboard walk: an update at most every 1.5 s while moving, and one on stop.
 - Other clients interpolate between received positions.
 
@@ -168,8 +169,7 @@ client's limit is unknown). Movement sends:
   so paths are near-straight; walls/items later become blocked tiles. Cap the search (e.g.
   200k nodes) and fall back to a straight line.
 - Avatars do not block each other. Area borders are walkable.
-- Pathfinding must be deterministic (fixed tie-breaking), because other clients replay it
-  from `MAP x,y>tx,ty`.
+- Pathfinding is deterministic (fixed tie-breaking), so clients animate the same walk.
 
 ## 7. Huddle engine (R6, R7, R8)
 
@@ -215,6 +215,9 @@ the zone belongs to someone else's conversation and is ignored.
 7. **Groups merging:** join the biggest zone huddle (knocking if needed).
 8. **Manual Leave** suppresses auto-join until the user changes zone. Zone changes are
    debounced by 500 ms.
+9. **Arrival only:** the rules use where people are headed, not where their avatar is drawn,
+   and a client acts only once its own avatar stops. Walking through an area on the way
+   somewhere else never starts or ends a huddle.
 
 Private channels can't be joined by non-members: such channel areas are drawn locked.
 

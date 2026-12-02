@@ -365,6 +365,24 @@ export class App {
     return out;
   }
 
+  /**
+   * Where online users are headed, for the huddle rules: walking through an area on the way
+   * somewhere else doesn't count. Others' MAP messages carry only where they are going; mine is
+   * my walk's destination.
+   */
+  private destinations(): Map<string, Point> {
+    const out = new Map<string, Point>();
+    for (const p of this.store.positions.values()) if (this.isOnline(p.user)) out.set(p.user, p.target ?? p.pos);
+    const me = this.myMotion;
+    if (me) out.set(this.me, me.destination);
+    return out;
+  }
+
+  /** People without the extension: placed by others with a TMPMAP. */
+  private passiveUsers(): Set<string> {
+    return new Set([...this.store.positions.values()].filter((p) => p.temp).map((p) => p.user));
+  }
+
   /** My huddle state as written in my MAP message. */
   private myTag(): HuddleTag | undefined {
     if (this.chime.channel) return { channel: this.chime.channel };
@@ -428,7 +446,8 @@ export class App {
     goal = clampToMap(goal);
     this.keyboardWalking = false;
     m.walkTo(goal, performance.now(), Infinity);
-    this.queueSync({ kind: "map", pos: m.tile, target: m.destination });
+    // Others see a jump to the destination and animate the walk themselves.
+    this.queueSync({ kind: "map", pos: m.destination });
   }
 
   step(dx: number, dy: number) {
@@ -499,7 +518,7 @@ export class App {
 
     // Announce huddle changes (joined, left, busy in a normal Slack huddle).
     if (me && !this.syncing && tagKey(this.myTag()) !== this.sentTag) {
-      this.queueSync(me.moving ? { kind: "map", pos: me.tile, target: me.destination } : { kind: "map", pos: me.tile });
+      this.queueSync({ kind: "map", pos: me.destination });
     }
 
     this.runRules(now);
@@ -516,14 +535,14 @@ export class App {
 
     const res = evaluate({
       me: this.me,
-      // People without the map can't join huddles by themselves; walking up to them does nothing.
-      positions: new Map([...this.onlinePositions()].filter(([u]) => !this.store.positions.get(u)?.temp)),
+      positions: this.destinations(),
       areas: this.store.areas,
       huddles: this.knownHuddles(),
       busy: this.busyUsers(),
       current,
       prevGroup: this.prevGroup,
       locked: this.locked,
+      passive: this.passiveUsers(),
     });
     this.prevGroup = res.group;
     this.zoneUsers = res.users;
@@ -534,6 +553,11 @@ export class App {
       this.emit();
     }
     if (res.zone === this.suppressedZone && (res.action.type === "join" || res.action.type === "start-dm")) return;
+    // Act on arrival only: nothing starts or ends while I'm still walking.
+    if (this.myMotion?.moving) {
+      this.pendingAction = null;
+      return;
+    }
 
     if (res.action.type === "none") {
       this.pendingAction = null;
@@ -611,7 +635,7 @@ export class App {
     if (!channel || !waiting?.size || this.approving) return;
     const huddle = this.knownHuddles().get(channel);
     const roomId = this.tracker.huddles.get(channel)?.roomId;
-    if (!huddle || !roomId || hostOf(huddle.participants) !== this.me) return;
+    if (!huddle || !roomId || hostOf(huddle.participants, this.passiveUsers()) !== this.me) return;
     this.approving = true;
     try {
       for (const u of [...waiting]) {

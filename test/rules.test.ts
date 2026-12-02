@@ -111,6 +111,28 @@ describe("evaluate: proximity", () => {
   });
 });
 
+describe("evaluate: people without the extension", () => {
+  const passive = new Set(["UA"]);
+
+  test("a map user rings them, even when their ID is lower", () => {
+    expect(evaluate(input("UB", { UA: [100, 100], UB: [102, 102] }, { passive })).action).toEqual({
+      type: "start-dm",
+      with: "UA",
+    });
+  });
+
+  test("the lowest map user rings the lowest other member; others join after", () => {
+    const pos = { UA: [100, 100], UB: [101, 101], UC: [102, 102] } as Record<string, [number, number]>;
+    expect(evaluate(input("UB", pos, { passive })).action).toEqual({ type: "start-dm", with: "UA" });
+    expect(evaluate(input("UC", pos, { passive })).action).toEqual({ type: "none" });
+  });
+
+  test("they never host, and don't start channel huddles", () => {
+    expect(hostOf(["UA", "UC", "UB"], passive)).toBe("UB");
+    expect(evaluate(input("UB", { UA: [201, 201], UB: [205, 205] }, { passive })).action).toEqual({ type: "none" });
+  });
+});
+
 describe("evaluate: areas", () => {
   test("personal area: second person triggers a DM huddle", () => {
     const pos = { UA: [100, 100], UB: [102, 102] } as Record<string, [number, number]>;

@@ -10,6 +10,8 @@ import type { Area } from "../state/store";
  *   the two lowest user IDs meet in their DM: the lowest starts it, the other joins (they are a
  *   DM member, so rooms.join works). Anyone else in the zone knocks; the huddle's host (lowest
  *   participant ID) approves knocks from people standing in the zone.
+ * - People without the extension (passive) count as zone members, but never act: a map user
+ *   starts the DM huddle and Slack rings them like any huddle call. They never host.
  *
  * Each client runs this for itself only.
  */
@@ -42,6 +44,8 @@ export interface RulesInput {
   prevGroup: Set<string>;
   /** Channels whose huddle we can't join (private, not a member). */
   locked?: Set<string>;
+  /** Users without the extension: they can be rung but never act. */
+  passive?: Set<string>;
 }
 
 export type Action =
@@ -60,8 +64,9 @@ export interface RulesResult {
   action: Action;
 }
 
-/** The participant who approves knocks: lowest user ID. */
-export const hostOf = (participants: string[]) => [...participants].sort()[0];
+/** The participant who approves knocks: lowest user ID among map users. */
+export const hostOf = (participants: string[], passive: Set<string> = new Set()) =>
+  participants.filter((u) => !passive.has(u)).sort()[0];
 
 export function areaZone(a: Area): ZoneKey {
   return a.kind === "user" ? `area:${a.key}` : `channel:${a.key}`;
@@ -143,8 +148,9 @@ export function evaluate(input: RulesInput): RulesResult {
     if (input.huddles.has(channel)) {
       return result(input.current?.channel === channel ? { type: "none" } : { type: "join", channel });
     }
-    // rooms.join starts it; if two people race, the second simply joins.
-    const others = [...users].filter((u) => u !== input.me && !input.busy.has(u));
+    // rooms.join starts it; if two people race, the second simply joins. Nobody gets rung in a
+    // channel huddle, so people without the extension don't make one worth starting.
+    const others = [...users].filter((u) => u !== input.me && !input.busy.has(u) && !input.passive?.has(u));
     return result(others.length > 0 ? { type: "join", channel } : leaveOrNothing());
   }
 
@@ -159,8 +165,9 @@ export function evaluate(input: RulesInput): RulesResult {
   }
 
   if (free.length === 0) return result(leaveOrNothing());
-  const [first, second] = [input.me, ...free].sort();
-  if (first === input.me) return result({ type: "start-dm", with: second! });
-  // The lowest ID starts it; I join once it shows up.
-  return result(leaveOrNothing());
+  // The lowest map user starts it with the lowest other member; the rest join once it shows up.
+  const passive = input.passive ?? new Set<string>();
+  const starter = [input.me, ...free].filter((u) => !passive.has(u)).sort()[0];
+  if (starter !== input.me) return result(leaveOrNothing());
+  return result({ type: "start-dm", with: free.sort()[0]! });
 }
