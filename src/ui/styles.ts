@@ -10,8 +10,14 @@ export const CSS = `
 }
 .vs-rail-button:hover .vs-rail-icon { background: rgba(255,255,255,.2); }
 .vs-rail-button.vs-active .vs-rail-icon { background: rgba(255,255,255,.3); }
+.vs-rail-icon > span { display: grid; }
+.vs-rail-button .vs-icon-filled, .vs-rail-button.vs-active .vs-icon-outline { display: none; }
+.vs-rail-button.vs-active .vs-icon-filled { display: grid; }
 html.vs-map-open .p-tab_rail__button--active .p-tab_rail__button__icon { background: transparent !important; }
 html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight: 400 !important; }
+.vs-hidden-icon > * { visibility: hidden; }
+.vs-ghost-icon { position: fixed; z-index: 10000; pointer-events: none; }
+.vs-ghost-icon > * { margin: 0 !important; width: 100% !important; height: 100% !important; background: transparent !important; }
 .vs-rail-floating {
   position: fixed; left: 12px; bottom: 12px; z-index: 10000; width: 56px;
   background: #4a154b; color: #fff; border-radius: 10px;
