@@ -3,7 +3,7 @@
  * position sync and the huddle rules. UI components read from it and call its actions.
  */
 import { ChimeHuddle } from "./huddle/chime";
-import { evaluate, hostOf, type Action, type ActiveHuddle, type ZoneKey } from "./huddle/rules";
+import { evaluate, hostOf, quietSpot, type Action, type ActiveHuddle, type ZoneKey } from "./huddle/rules";
 import { HuddleTracker } from "./huddle/tracker";
 import { clampToMap, rectsOverlap, type Point, type Rect } from "./map/geometry";
 import { Motion } from "./map/motion";
@@ -59,7 +59,7 @@ export class App {
   private keyboardWalking = false;
   private lastStepAt = 0;
   private pendingAction: { key: string; since: number } | null = null;
-  /** Zone the user left a huddle in by hand; no auto-join until they change zone. */
+  /** Zone the user hung up in; no auto-join until they change zone. */
   private suppressedZone: ZoneKey | null = null;
   private acting = false;
   private actionCooldownUntil = 0;
@@ -648,9 +648,19 @@ export class App {
     }
   }
 
-  /** Leave button: leave and stay out until walking into another zone. */
-  async leaveHuddle() {
+  /**
+   * Hang-up button: leave, and walk to my desk if nobody else is there, else to the nearest
+   * empty spot, so the rules don't pull me back in. If I end up staying in this zone anyway, no
+   * auto-join until I change zone.
+   */
+  async hangUp() {
     this.suppressedZone = this.zone;
+    const me = this.myMotion;
+    if (me) {
+      const others = [...this.destinations()].filter(([u]) => u !== this.me).map(([, p]) => p);
+      const desk = this.store.areas.find((a) => a.key === this.me);
+      this.walkTo(quietSpot(desk, me.destination, others, this.store.areas));
+    }
     await this.chime.leave();
   }
 

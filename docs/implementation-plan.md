@@ -219,7 +219,9 @@ the zone belongs to someone else's conversation and is ignored.
    such a huddle is never moved by the map.
 6. **Leaving:** on leaving the zone, leave. The huddle lives on in the DM for whoever stays.
 7. **Groups merging:** join the biggest zone huddle (knocking if needed).
-8. **Manual Leave** suppresses auto-join until the user changes zone. Zone changes are
+8. **Hang up** leaves and walks to the user's desk if nobody else is there, else to the nearest
+   empty spot (outside areas, farther than 4 tiles from everyone). If they stay in the zone
+   anyway, auto-join is suppressed until they change zone. Zone changes are
    debounced by 500 ms.
 9. **Arrival only:** the rules use where people are headed, not where their avatar is drawn,
    and a client acts only once its own avatar stops. Walking through an area on the way

@@ -1,5 +1,5 @@
 import { PROXIMITY_JOIN, PROXIMITY_LEAVE } from "../shared/constants";
-import { chebyshev, rectContains, type Point } from "../map/geometry";
+import { chebyshev, inMap, rectContains, type Point } from "../map/geometry";
 import type { Area } from "../state/store";
 
 /**
@@ -170,4 +170,28 @@ export function evaluate(input: RulesInput): RulesResult {
   const starter = [input.me, ...free].filter((u) => !passive.has(u)).sort()[0];
   if (starter !== input.me) return result(leaveOrNothing());
   return result({ type: "start-dm", with: free.sort()[0]! });
+}
+
+/**
+ * Where to go after hanging up: my desk if nobody else is there, else the empty spot nearest to
+ * it. Empty means outside every area and farther than PROXIMITY_LEAVE from everyone, so no
+ * huddle starts there. `others` are where the other online users are headed.
+ */
+export function quietSpot(desk: Area | undefined, from: Point, others: Point[], areas: Area[]): Point {
+  if (desk && !others.some((p) => rectContains(desk.rect, p))) {
+    return { x: desk.rect.x + Math.floor(desk.rect.w / 2), y: desk.rect.y + Math.floor(desk.rect.h / 2) };
+  }
+  const start = desk ? { x: desk.rect.x + Math.floor(desk.rect.w / 2), y: desk.rect.y + Math.floor(desk.rect.h / 2) } : from;
+  const empty = (p: Point) =>
+    inMap(p) && !areas.some((a) => rectContains(a.rect, p)) && !others.some((o) => chebyshev(o, p) <= PROXIMITY_LEAVE);
+  // Rings of growing distance, fixed order.
+  for (let d = 0; d < 400; d++) {
+    for (let dy = -d; dy <= d; dy++) {
+      for (let dx = -d; dx <= d; dx += Math.abs(dy) === d ? 1 : Math.max(1, 2 * d)) {
+        const p = { x: start.x + dx, y: start.y + dy };
+        if (empty(p)) return p;
+      }
+    }
+  }
+  return from;
 }

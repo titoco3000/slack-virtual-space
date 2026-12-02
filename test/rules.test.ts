@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluate, hostOf, proximityGroup, type ActiveHuddle, type RulesInput } from "../src/huddle/rules";
+import { evaluate, hostOf, proximityGroup, quietSpot, type ActiveHuddle, type RulesInput } from "../src/huddle/rules";
 import type { Area } from "../src/state/store";
 
 const areas: Area[] = [
@@ -152,5 +152,21 @@ describe("evaluate: areas", () => {
     expect(evaluate(input("UB", { UA: [201, 201], UB: [205, 205] }, { locked: new Set(["C0CHAN"]) })).action).toEqual({
       type: "none",
     });
+  });
+});
+
+describe("hanging up", () => {
+  const desk = areas[0]!; // UA's desk at 100,100 5x5
+
+  test("goes to my desk when nobody else is there", () => {
+    expect(quietSpot(desk, { x: 0, y: 0 }, [{ x: 50, y: 50 }], areas)).toEqual({ x: 102, y: 102 });
+  });
+
+  test("else to the nearest spot outside areas and away from everyone", () => {
+    const others = [{ x: 101, y: 101 }, { x: 99, y: 103 }];
+    const p = quietSpot(desk, { x: 0, y: 0 }, others, areas);
+    expect(areas.some((a) => p.x >= a.rect.x && p.y >= a.rect.y && p.x < a.rect.x + a.rect.w && p.y < a.rect.y + a.rect.h)).toBe(false);
+    for (const o of others) expect(Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y))).toBeGreaterThan(4);
+    expect(Math.max(Math.abs(p.x - 102), Math.abs(p.y - 102))).toBeLessThanOrEqual(8);
   });
 });

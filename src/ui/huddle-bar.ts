@@ -140,7 +140,7 @@ export class HuddleBar {
       case "share":
         return void run(chime.toggleShare());
       case "leave":
-        return void this.app.leaveHuddle();
+        return void this.app.hangUp();
       case "full":
         this.full = !this.full;
         return this.render();
@@ -270,7 +270,7 @@ export class HuddleBar {
       btn("deafen", s.deafened ? ICONS.headphonesOff : ICONS.headphones, s.deafened ? "Hear the meeting" : "Stop hearing the meeting", s.deafened ? "vs-warn" : "vs-on"),
       btn("share", s.sharing ? ICONS.stop : ICONS.monitor, shareLabel, s.sharing ? "vs-active" : "", roomy ? shareLabel : ""),
       `<span class="vs-spacer"></span>`,
-      btn("leave", ICONS.phoneOff, "Leave", "vs-leave vs-round"),
+      btn("leave", ICONS.phoneOff, "Leave and go to your desk", "vs-leave vs-round"),
     ].join("");
   }
 
