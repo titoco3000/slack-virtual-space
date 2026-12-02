@@ -5,6 +5,10 @@
  * Slack's DOM is not ours, so we lay our own elements over those panels instead of rendering
  * inside them, follow their size every frame while open, and fall back to covering everything
  * right of the rail. The rail item re-attaches when Slack re-renders, with a floating fallback.
+ *
+ * The overlay alone would leave Slack on the previous page (its URL, search scope, current tab),
+ * so opening the Map also navigates Slack to Activity, a neutral page under the overlay. Going
+ * back in history away from it closes the Map.
  */
 
 const RAIL_SELECTORS = [
@@ -16,6 +20,7 @@ const RAIL_SELECTORS = [
 const SIDEBAR_PANEL = ".p-view_contents--sidebar";
 const PRIMARY_PANEL = ".p-view_contents--primary";
 const ACTIVITY_SELECTORS = ['[data-qa="tab_rail_activity_button"]', '[data-qa*="activity"]'];
+const onActivity = () => /\/activity(\/|$)/.test(location.pathname);
 
 function findRail(): HTMLElement | null {
   for (const sel of RAIL_SELECTORS) {
@@ -29,6 +34,8 @@ export class Sidebar {
   readonly button: HTMLButtonElement;
   private floating = false;
   private open = false;
+  /** Our own click on the Activity tab, which must not close the map. */
+  private navigating = false;
 
   constructor(
     private readonly view: HTMLElement,
@@ -60,7 +67,7 @@ export class Sidebar {
     document.addEventListener(
       "click",
       (e) => {
-        if (!this.open) return;
+        if (!this.open || this.navigating) return;
         const target = e.target as Node;
         if (this.button.contains(target) || this.view.contains(target) || this.people.contains(target)) return;
         const rail = findRail();
@@ -69,6 +76,23 @@ export class Sidebar {
       true,
     );
     window.addEventListener("resize", () => this.layout());
+    window.addEventListener("popstate", () => {
+      if (this.open && !onActivity()) this.setOpen(false);
+    });
+  }
+
+  /** Have Slack navigate to Activity through its own tab, so its router state matches. */
+  private goToActivity() {
+    if (onActivity()) return;
+    const rail = findRail();
+    const tab = ACTIVITY_SELECTORS.map((s) => rail?.querySelector<HTMLElement>(s)).find(Boolean);
+    if (!tab) return console.warn("[virtual-space] Activity tab not found; Slack stays on the previous page");
+    this.navigating = true;
+    try {
+      tab.click();
+    } finally {
+      this.navigating = false;
+    }
   }
 
   private attach() {
@@ -95,6 +119,7 @@ export class Sidebar {
   }
 
   setOpen(open: boolean) {
+    if (open) this.goToActivity();
     this.open = open;
     this.button.classList.toggle("vs-active", open);
     this.layout();
