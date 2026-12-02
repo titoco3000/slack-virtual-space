@@ -16,7 +16,12 @@ export const CSS = `
 html.vs-map-open .p-tab_rail__button--active .p-tab_rail__button__icon { background: transparent !important; }
 html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight: 400 !important; }
 .vs-hidden-icon > * { visibility: hidden; }
-.vs-ghost-icon { position: fixed; z-index: 10000; pointer-events: none; }
+.vs-ghost-icon { position: fixed; z-index: 500; pointer-events: none; }
+/*
+ * Our panels sit over Slack's panels (z-index 500) but under Slack's own popups: hover cards,
+ * menus and modals, which Slack renders in portals at the end of <body>.
+ */
+html.vs-map-open .ReactModalPortal > *, html.vs-map-open .c-popover { z-index: 9500 !important; }
 .vs-ghost-icon > * { margin: 0 !important; width: 100% !important; height: 100% !important; background: transparent !important; }
 .vs-rail-floating {
   position: fixed; left: 12px; bottom: 12px; z-index: 10000; width: 56px;
@@ -24,7 +29,7 @@ html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight:
 }
 
 .vs-view {
-  position: fixed; z-index: 9000; overflow: hidden; display: none;
+  position: fixed; z-index: 500; overflow: hidden; display: none;
   background: var(--vs-floor);
   font: 14px/1.4 Lato, "Helvetica Neue", sans-serif; color: var(--vs-text);
   --vs-floor: #f5f2ea; --vs-grid: #e6e0d2; --vs-text: #1d1c1d; --vs-panel: #fff;
@@ -45,7 +50,7 @@ html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight:
 
 /* Map sidebar over Slack's sidebar panel. Shares the map's theme variables. */
 .vs-people {
-  position: fixed; z-index: 9000; overflow: hidden; display: none; flex-direction: column;
+  position: fixed; z-index: 500; overflow: hidden; display: none; flex-direction: column;
   background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box; padding-right: 6px;
   font: 15px/1.4 Lato, "Helvetica Neue", sans-serif;
   --vs-panel: #fff; --vs-text: #1d1c1d; --vs-border: rgba(29,28,29,.13); --vs-muted: #616061;
@@ -121,23 +126,120 @@ html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight:
   border: 1px solid var(--vs-border); border-radius: 6px; background: var(--vs-panel); cursor: pointer;
 }
 
-.vs-huddle {
-  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10001;
-  display: none; align-items: center; gap: 10px; padding: 8px 12px;
-  background: #1a1d21; color: #fff; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.3);
-  font: 13px/1.3 Lato, "Helvetica Neue", sans-serif;
+/*
+ * Meeting dock: layout and sizes after soworker / omoffice, colors from Slack's dark theme
+ * (its huddle window is dark in both themes).
+ */
+.vs-meeting {
+  --m-bg: #1a1d21; --m-surface: #222529; --m-muted: #2c2d30; --m-hover: #35373b;
+  --m-line: rgba(232,232,232,.13); --m-ink: #f8f8f8; --m-ink-muted: #ababad;
+  --m-brand: #1d9bd1; --m-on-brand: #fff; --m-danger: #e01e5a; --m-speaking: #2bac76;
+  --m-radius: 8px;
+  position: fixed; z-index: 10001; display: none; flex-direction: column; box-sizing: border-box; overflow: hidden;
+  background: var(--m-surface); color: var(--m-ink); border-radius: var(--m-radius); user-select: none;
+  box-shadow: 0 2px 6px rgba(0,0,0,.25), 0 8px 24px rgba(0,0,0,.3);
+  font: 14px/1.3 Lato, "Helvetica Neue", sans-serif;
 }
-.vs-huddle.vs-open { display: flex; }
-.vs-huddle .vs-faces { display: flex; gap: 4px; }
-.vs-huddle .vs-face {
-  width: 28px; height: 28px; border-radius: 6px; background: #555 center/cover; box-sizing: border-box;
+.vs-meeting.vs-on-map { position: absolute; z-index: 20; }
+.vs-meeting.vs-open { display: flex; }
+.vs-meeting.vs-full, .vs-meeting.vs-tile-full { border-radius: 0; box-shadow: none; }
+.vs-meeting.vs-dragging { opacity: .9; transition: none; }
+.vs-meeting button { font: inherit; }
+.vs-meeting svg { display: block; flex: none; }
+
+.vs-meeting-header {
+  flex: none; height: 37px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 12px; box-sizing: border-box; background: var(--m-bg); border-bottom: 1px solid var(--m-line); cursor: grab;
 }
-.vs-huddle .vs-face.vs-speaking { outline: 2px solid #2bac76; }
-.vs-huddle button {
-  background: #2c2d30; color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit;
+.vs-meeting.vs-full .vs-meeting-header { cursor: default; }
+.vs-meeting-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.vs-stage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 12px 0; }
+.vs-stage-main { display: grid; gap: 8px; min-height: 0; }
+.vs-stage-side {
+  display: none; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0;
+  scrollbar-width: thin; scrollbar-color: var(--m-line) transparent;
 }
-.vs-huddle button.vs-on { background: #e01e5a; }
-.vs-huddle button.vs-leave { background: #e01e5a; }
+.vs-meeting.vs-pinned .vs-stage { grid-template-columns: minmax(0, 1fr) min(192px, 45%); }
+.vs-meeting.vs-pinned .vs-stage-main { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.vs-meeting.vs-pinned .vs-stage-side { display: flex; }
+.vs-stage-side .vs-tile { flex: none; aspect-ratio: 16 / 9; }
+
+.vs-meeting-status {
+  flex: none; height: 28px; display: flex; align-items: center; padding: 0 12px; font-size: 12px; color: var(--m-ink-muted);
+}
+.vs-meeting-status.vs-error { color: var(--m-danger); }
+.vs-meeting-controls {
+  flex: none; height: 59px; display: flex; align-items: center; gap: 8px; padding: 0 12px; box-sizing: border-box;
+  background: var(--m-bg); border-top: 1px solid var(--m-line);
+}
+.vs-meeting .vs-spacer { flex: 1; }
+.vs-icon-btn {
+  height: 34px; min-width: 40px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px; box-sizing: border-box; cursor: pointer; white-space: nowrap;
+  background: transparent; color: var(--m-ink-muted); border: 1px solid var(--m-line); border-radius: var(--m-radius);
+}
+.vs-icon-btn:hover { background: var(--m-hover); color: var(--m-ink); }
+.vs-icon-btn.vs-on { color: var(--m-ink); }
+.vs-icon-btn.vs-active { color: #fff; background: var(--m-speaking); border-color: var(--m-speaking); }
+.vs-icon-btn.vs-warn { color: var(--m-brand); }
+.vs-icon-btn.vs-small { height: 26px; min-width: 30px; padding: 0; }
+.vs-icon-btn.vs-small svg { width: 12px; height: 12px; }
+.vs-icon-btn.vs-round { width: 36px; min-width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+.vs-icon-btn.vs-round svg { width: 18px; height: 18px; }
+.vs-icon-btn.vs-leave { color: #fff; background: var(--m-danger); border-color: var(--m-danger); }
+.vs-icon-btn.vs-leave:hover { background: #c3164d; }
+
+/* Fullscreen tile: the pinned tile covers the whole map, nothing else shows. */
+.vs-meeting.vs-tile-full { background: #000; }
+.vs-meeting.vs-tile-full .vs-meeting-header, .vs-meeting.vs-tile-full .vs-meeting-status,
+.vs-meeting.vs-tile-full .vs-meeting-controls, .vs-meeting.vs-tile-full .vs-stage-side { display: none !important; }
+.vs-meeting.vs-tile-full .vs-stage { padding: 0; grid-template-columns: minmax(0, 1fr); }
+.vs-meeting.vs-tile-full .vs-tile { border-radius: 0; }
+
+.vs-tile {
+  position: relative; min-width: 0; min-height: 0; border-radius: var(--m-radius); overflow: hidden; background: var(--m-muted);
+  display: grid; place-items: center;
+}
+.vs-tile::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 2px transparent; transition: box-shadow .15s;
+}
+.vs-tile.vs-speaking::after { box-shadow: inset 0 0 0 2px var(--m-speaking); }
+.vs-tile.vs-share { background: #000; }
+.vs-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vs-tile.vs-share video { object-fit: contain; }
+.vs-tile video.vs-mirror { transform: scaleX(-1); }
+.vs-tile-face {
+  width: 48px; height: 48px; border-radius: 50%; background: var(--m-brand) center/cover; color: var(--m-on-brand);
+  display: grid; place-items: center; font-size: 18px; font-weight: 900;
+}
+.vs-tile-name {
+  position: absolute; left: 6px; bottom: 4px; max-width: calc(100% - 40px); height: 20px; padding: 0 6px;
+  display: flex; align-items: center; border-radius: 4px; background: rgba(0,0,0,.5); color: #fff; font-size: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box;
+}
+.vs-tile-muted {
+  position: absolute; right: 4px; bottom: 4px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0,0,0,.5); color: #fff;
+}
+.vs-tile-muted svg { width: 12px; height: 12px; }
+.vs-tile-btns {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 8px;
+  background: rgba(0,0,0,.4); border-radius: inherit;
+}
+.vs-tile:hover .vs-tile-btns { display: flex; }
+.vs-meeting.vs-tile-full .vs-tile:hover .vs-tile-btns { display: none; }
+.vs-meeting.vs-tile-full.vs-pointer .vs-tile .vs-tile-btns { display: flex; }
+.vs-tile-btns button {
+  width: 28px; height: 24px; padding: 0; display: grid; place-items: center; cursor: pointer;
+  border: 0; border-radius: var(--m-radius); background: var(--m-surface); color: var(--m-ink);
+}
+.vs-tile-btns button.vs-on { color: var(--m-brand); }
+.vs-tile-btns svg { width: 12px; height: 12px; }
+
+/* The minimap moves out from under a docked meeting card. */
+html.vs-in-meeting .vs-view canvas.vs-minimap { right: auto; left: 12px; }
 `;
 
 export function injectStyles() {

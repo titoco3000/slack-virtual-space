@@ -69,9 +69,11 @@ async function main() {
   document.body.append(root, peopleRoot);
   let view: MapView | null = null;
   let people: PeoplePanel | null = null;
+  let meeting: HuddleBar | null = null;
   new Sidebar(root, peopleRoot, (open) => {
     view?.setOpen(open);
     people?.setOpen(open);
+    meeting?.setMapOpen(open);
   });
   showMessage(root, "Connecting to Slack…");
   log("map item mounted");
@@ -91,7 +93,8 @@ async function main() {
     // The Map item may have been opened while connecting.
     view.setOpen(root.classList.contains("vs-open"));
     people.setOpen(root.classList.contains("vs-open"));
-    new HuddleBar(instance);
+    meeting = new HuddleBar(instance, root, peopleRoot);
+    meeting.setMapOpen(root.classList.contains("vs-open"));
     app = instance;
     for (const e of early.splice(0)) instance.handle(e);
     await instance.start((ids) => toMain({ type: "presence-ids", ids }));

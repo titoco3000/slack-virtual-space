@@ -81,7 +81,7 @@ export class App {
     readonly api: SlackApi,
     readonly me: string,
   ) {
-    this.chime = new ChimeHuddle(api);
+    this.chime = new ChimeHuddle(api, me);
     this.chime.onChange(() => this.emit());
   }
 

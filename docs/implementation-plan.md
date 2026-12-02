@@ -17,6 +17,12 @@ First implementation is in `src/`. Not yet run against a live workspace.
 - Huddle media uses **path B** (own Chime session via `amazon-chime-sdk-js` 3.33.0, the same
   version Slack's client reports). Path A remains the fallback if Slack reacts badly to the
   second "device" in the meeting.
+- **Meeting UI is ours** (`src/ui/huddle-bar.ts`), laid out after soworker's dock in Slack's dark
+  palette: a card on the map that drags and snaps to eight spots or fills the map; one tile per
+  person and per screen share, in an aspect-fitted gallery or pinned (large tile + scrollable
+  column; a pinned tile can go fullscreen; new screen shares pin once); status line; camera, mic,
+  deafen, share and leave. Camera and sharing use Chime's standard video tiles and
+  content share; whether Slack's own clients show them is unverified.
 - **No pool channels.** Proximity and personal-area huddles happen in DMs (section 7). The only
   channel the map creates is `#virtual-space`.
 - **Third person in a DM huddle:** knocks (`huddles.knock`); the host's extension approves
