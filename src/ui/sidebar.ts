@@ -24,6 +24,10 @@ const RAIL_SELECTORS = [
 const SIDEBAR_PANEL = ".p-view_contents--sidebar";
 const PRIMARY_PANEL = ".p-view_contents--primary";
 const ACTIVITY_SELECTORS = ['[data-qa="tab_rail_activity_button"]', '[data-qa*="activity"]'];
+/** The people list can shrink to this; below COMPACT it shows faces only. */
+const PEOPLE_MIN = 50;
+const COMPACT = 120;
+const PEOPLE_WIDTH_KEY = "vs-people-width";
 const onActivity = () => /\/activity(\/|$)/.test(location.pathname);
 const ICON = ".p-tab_rail__button__icon";
 /** The outline icon's markup, kept across reloads for pages that load on Activity. */
@@ -34,10 +38,13 @@ function findActivityTab(): HTMLElement | null {
   return ACTIVITY_SELECTORS.map((s) => rail?.querySelector<HTMLElement>(s)).find(Boolean) ?? null;
 }
 
-/** "Activity - Acme - Slack" -> "Map - Acme - Slack". */
-const mapTitle = (slackTitle: string) => {
-  const i = slackTitle.indexOf(" - ");
-  return i >= 0 ? `Map${slackTitle.slice(i)}` : "Map - Slack";
+/**
+ * "Activity - Acme - Slack" -> "Map - Acme - Slack". Slack's unread markers in front ("* " for
+ * unread messages, "! " or "(3) " for mentions) are kept.
+ */
+export const mapTitle = (slackTitle: string) => {
+  const m = /^((?:[*!]|\(\d+\))\s*)?.*?( - .*)$/.exec(slackTitle);
+  return m ? `${m[1] ?? ""}Map${m[2]}` : "Map - Slack";
 };
 
 function findRail(): HTMLElement | null {
@@ -52,6 +59,9 @@ export class Sidebar {
   readonly button: HTMLButtonElement;
   private floating = false;
   private open = false;
+  /** People list width chosen by dragging its edge (Slack's own sidebar can't go this narrow). */
+  private peopleWidth: number | null = Number(localStorage.getItem(PEOPLE_WIDTH_KEY)) || null;
+  private resizer = document.createElement("div");
   /** Our own click on the Activity tab, which must not close the map. */
   private navigating = false;
   /** Slack's latest title, restored when the map closes. */
@@ -99,6 +109,29 @@ export class Sidebar {
       true,
     );
     window.addEventListener("resize", () => this.layout());
+
+    // Our own edge for the people list: it overlays Slack's sidebar handle and goes narrower.
+    this.resizer.className = "vs-people-resizer";
+    this.resizer.title = "Drag to resize";
+    document.body.append(this.resizer);
+    this.resizer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const left = this.people.getBoundingClientRect().left;
+      const move = (ev: PointerEvent) => {
+        this.peopleWidth = ev.clientX - left;
+        this.layout();
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        document.documentElement.classList.remove("vs-resizing");
+        if (this.peopleWidth) localStorage.setItem(PEOPLE_WIDTH_KEY, String(Math.round(this.peopleWidth)));
+      };
+      document.documentElement.classList.add("vs-resizing");
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
 
     // Copy the outline icon just before Slack makes Activity current: a click on the tab (capture
     // runs before Slack's handler) or going back/forward (before Slack re-renders).
@@ -204,6 +237,7 @@ export class Sidebar {
     this.layout();
     this.view.classList.toggle("vs-open", open);
     this.people.classList.toggle("vs-open", open);
+    this.resizer.classList.toggle("vs-open", open);
     // Slack still marks its last tab (Home, DMs…) as current; hide that while the map is open.
     document.documentElement.classList.toggle("vs-map-open", open);
     this.onToggle(open);
@@ -259,9 +293,26 @@ export class Sidebar {
       const top = sidebar?.top ?? rail?.top ?? 0;
       map = { left, top, width: window.innerWidth - left, height: (sidebar?.bottom ?? window.innerHeight) - top };
     }
-    place(this.view, map, primaryEl);
     this.people.style.display = sidebar ? "" : "none";
-    if (sidebar) place(this.people, sidebar, sidebarEl);
+    this.resizer.style.display = sidebar ? "" : "none";
+    if (sidebar) {
+      // The people list takes its own width from Slack's sidebar's left edge; the map fills the
+      // rest, keeping Slack's gap between the panels.
+      const gap = Math.max(0, map.left - sidebar.right);
+      const right = map.left + map.width;
+      const width = Math.round(Math.min(Math.max(this.peopleWidth ?? sidebar.width, PEOPLE_MIN), (right - sidebar.left) / 2));
+      const left = sidebar.left + width + gap;
+      map = { left, top: map.top, width: right - left, height: map.height };
+      place(this.people, { left: sidebar.left, top: sidebar.top, width, height: sidebar.height }, sidebarEl);
+      this.people.classList.toggle("vs-compact", width < COMPACT);
+      Object.assign(this.resizer.style, {
+        left: `${sidebar.left + width - 3}px`,
+        top: `${sidebar.top}px`,
+        width: `${gap + 6}px`,
+        height: `${sidebar.height}px`,
+      });
+    }
+    place(this.view, map, primaryEl);
   }
 }
 

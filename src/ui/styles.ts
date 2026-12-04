@@ -40,18 +40,15 @@ html.vs-map-open .ReactModalPortal > *, html.vs-map-open .c-popover { z-index: 9
   --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
 }
 .vs-view.vs-open { display: block; }
-/*
- * Slack's sidebar resize handle sits on the seam between the sidebar and primary panels, under
- * our overlays. Both overlays let clicks through a thin strip along that seam (the container
- * ignores the pointer, its contents stop short of the seam) so the handle still works.
- */
-.vs-view, .vs-people { pointer-events: none; }
-.vs-view > *, .vs-people > * { pointer-events: auto; }
+/* Our edge between the people list and the map: drag to resize (down to 50px). */
+.vs-people-resizer { position: fixed; z-index: 501; display: none; cursor: col-resize; }
+.vs-people-resizer.vs-open { display: block; }
+html.vs-resizing, html.vs-resizing * { cursor: col-resize !important; user-select: none !important; }
 
 /* Map sidebar over Slack's sidebar panel. Shares the map's theme variables. */
 .vs-people {
   position: fixed; z-index: 500; overflow: hidden; display: none; flex-direction: column;
-  background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box; padding-right: 6px;
+  background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box;
   font: 15px/1.4 Lato, "Helvetica Neue", sans-serif;
   --vs-panel: #fff; --vs-text: #1d1c1d; --vs-border: rgba(29,28,29,.13); --vs-muted: #616061;
   --vs-hover: rgba(29,28,29,.06);
@@ -85,7 +82,44 @@ html.vs-map-open .ReactModalPortal > *, html.vs-map-open .c-popover { z-index: 9
 .vs-person-text { display: flex; flex-direction: column; min-width: 0; }
 .vs-person-text b, .vs-person-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vs-person-text small { color: var(--vs-muted); font-size: 13px; }
-.vs-view canvas.vs-main { display: block; width: calc(100% - 4px); height: 100%; margin-left: 4px; outline: none; }
+.vs-person-text { flex: 1; }
+.vs-people .vs-you { color: var(--vs-muted); font-size: 13px; }
+.vs-people li.vs-selected { background: var(--vs-hover); }
+.vs-people li.vs-section {
+  cursor: default; padding: 12px 8px 4px; font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  text-transform: uppercase; color: var(--vs-muted);
+}
+.vs-people li.vs-section:hover, .vs-people li.vs-actions:hover { background: none; }
+.vs-people li.vs-meeting-group { cursor: default; font-weight: 700; gap: 8px; }
+.vs-people li.vs-meeting-group:hover { background: none; }
+.vs-people li.vs-meeting-group i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #2bac76; margin: 0 6px 0 4px; }
+.vs-people li.vs-meeting-group span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-people li.vs-meeting-group small { color: var(--vs-muted); font-weight: 400; }
+.vs-people li.vs-in-meeting { padding-left: 24px; }
+.vs-people li.vs-actions { cursor: default; flex-wrap: wrap; gap: 6px; padding: 2px 8px 8px 16px; }
+.vs-people li.vs-in-meeting + li.vs-actions { padding-left: 32px; }
+.vs-people .vs-actions button {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; cursor: pointer; font: inherit; font-size: 12px;
+  color: inherit; background: transparent; border: 1px solid var(--vs-border); border-radius: 6px;
+}
+.vs-people .vs-actions button:hover { background: var(--vs-hover); }
+.vs-people .vs-note { width: 100%; color: var(--vs-muted); font-size: 12px; }
+
+/* Narrow people list: faces only, actions as icons under the face. */
+.vs-people.vs-compact .vs-people-header, .vs-people.vs-compact input, .vs-people.vs-compact .vs-person-text,
+.vs-people.vs-compact .vs-you, .vs-people.vs-compact li.vs-section, .vs-people.vs-compact .vs-meeting-group span,
+.vs-people.vs-compact .vs-actions button span, .vs-people.vs-compact .vs-note { display: none; }
+.vs-people.vs-compact ul { padding: 8px 0; }
+.vs-people.vs-compact li { justify-content: center; padding: 4px 0; }
+.vs-people.vs-compact li.vs-in-meeting { padding-left: 0; }
+.vs-people.vs-compact li.vs-meeting-group { padding: 8px 0 2px; }
+.vs-people.vs-compact li.vs-meeting-group small { display: none; }
+.vs-people.vs-compact li.vs-meeting-group i { margin: 0; }
+.vs-people.vs-compact li.vs-actions, .vs-people.vs-compact li.vs-in-meeting + li.vs-actions {
+  flex-direction: column; align-items: center; padding: 0 0 6px;
+}
+.vs-people.vs-compact .vs-actions button { padding: 2px 6px; }
+.vs-view canvas.vs-main { display: block; width: 100%; height: 100%; outline: none; }
 .vs-view canvas.vs-main.vs-edit { cursor: crosshair; }
 
 .vs-toolbar {

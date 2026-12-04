@@ -10,6 +10,7 @@ Notes reverse-engineered from the Slack web client (`app.slack.com`), recorded w
 | [auth.md](auth.md) | How the web client authenticates (xoxc token + `d` cookie) |
 | [http-api.md](http-api.md) | Internal HTTP endpoints (`/api/*` and `edgeapi`) we care about |
 | [websocket.md](websocket.md) | Realtime gateway (`wss-primary.slack.com`): presence, messages, huddles |
+| [canvas.md](canvas.md) | Canvases (Quip documents): create, edit, live edits, permissions; future home of the map layout |
 | [huddles.md](huddles.md) | Huddle lifecycle: `rooms.join`, Amazon Chime media, WS events |
 | [recording.md](recording.md) | How to record, what the files contain, gaps still to record |
 

@@ -416,6 +416,61 @@ export class App {
     return busy;
   }
 
+  /**
+   * Meetings with people on the map, for grouping the people list: each known huddle with its
+   * map users, labelled by where they are (channel area, someone's desk), and one group for
+   * people in a Slack huddle outside the map.
+   */
+  meetings(): { key: string; label: string; users: string[] }[] {
+    const onMap = (u: string) => this.store.positions.has(u) && this.isOnline(u);
+    const out: { key: string; label: string; users: string[] }[] = [];
+    const placed = new Set<string>();
+    for (const h of this.knownHuddles().values()) {
+      const users = h.participants.filter((u) => onMap(u) && !placed.has(u));
+      if (users.length === 0) continue;
+      for (const u of users) placed.add(u);
+      out.push({ key: h.channel, label: this.meetingLabel(h.channel, users), users });
+    }
+    const busy = [...this.busyUsers()].filter((u) => onMap(u) && !placed.has(u));
+    if (busy.length > 0) out.push({ key: "busy", label: "Slack huddle", users: busy });
+    return out;
+  }
+
+  private meetingLabel(channel: string, users: string[]): string {
+    const area = this.store.areas.find((a) => a.key === channel);
+    if (area) return this.areaName(area);
+    for (const u of users) {
+      const tile = this.motions.get(u)?.tile;
+      const at = tile && this.store.areaAt(tile);
+      if (at) return at.kind === "user" ? `${this.areaName(at)}'s desk` : this.areaName(at);
+    }
+    return "Meeting";
+  }
+
+  private async dmChannel(user: string): Promise<string> {
+    let dm = this.dmWith.get(user);
+    if (!dm) {
+      dm = await this.api.openDm(user);
+      this.dmWith.set(user, dm);
+    }
+    return dm;
+  }
+
+  /** Wave: a 👋 in our DM, so Slack notifies them whether or not they run the map. */
+  async wave(user: string) {
+    await this.api.postMessage(await this.dmChannel(user), "👋");
+  }
+
+  /**
+   * Open our DM in Slack. Slack's router follows the browser history, so push the DM's URL and
+   * announce it with popstate; the map closes since Slack leaves Activity.
+   */
+  async openDmInSlack(user: string) {
+    const dm = await this.dmChannel(user);
+    history.pushState(null, "", `/client/${this.api.teamId}/${dm}`);
+    dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  }
+
   /** People in a huddle inside an area, for the map's huddle indicator. */
   huddleCountIn(a: Area): number {
     const huddles = this.knownHuddles();
@@ -581,11 +636,7 @@ export class App {
           await this.join(action.channel);
           break;
         case "start-dm": {
-          let dm = this.dmWith.get(action.with);
-          if (!dm) {
-            dm = await this.api.openDm(action.with);
-            this.dmWith.set(action.with, dm);
-          }
+          const dm = await this.dmChannel(action.with);
           await this.chime.join(dm); // rings the DM partner; their extension joins
           break;
         }

@@ -22,6 +22,8 @@ Times are seconds since the recorder started.
   recording, leave), channel huddle start.
 - `18-19-54`: post `MAP123,321` in `C0CNEVC1JAJ`, edit it to `MAP123,32`, create and archive
   private channel `temp`, start a huddle in `C0CNEVC1JAJ`, leave it.
+- `2026-12-02T17-26-19`: create a canvas, edit title and body, give the workspace write access,
+  share it in a DM; a second user edits it while it's closed, then while it's open. See [canvas.md](canvas.md).
 
 ## Still to record
 
