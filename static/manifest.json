@@ -1,7 +1,6 @@
 {
   "manifest_version": 3,
   "name": "Slack Virtual Space",
-  "version": "0.1.0",
   "description": "A 2D office map inside Slack. Walk up to people to start a huddle.",
   "content_scripts": [
     {

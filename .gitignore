@@ -4,3 +4,15 @@ output/
 node_modules/
 dist/
 slack-virtual-space.zip
+
+.zshrc
+.zprofile
+.ripgreprc
+.profile
+.mcp.json
+.gitconfig
+.gitmodules
+.bash_profile
+.bashrc
+.idea
+.vscode

@@ -1,5 +1,5 @@
 /** Bundle the extension into dist/. `--watch` rebuilds on changes in src/ and static/. */
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { watch } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -25,6 +25,10 @@ async function build() {
     return false;
   }
   await cp(`${root}static`, out, { recursive: true });
+  // package.json holds the version (make release bumps it); Chrome reads it from the manifest.
+  const { version } = JSON.parse(await readFile(`${root}package.json`, "utf8"));
+  const manifest = JSON.parse(await readFile(`${out}/manifest.json`, "utf8"));
+  await writeFile(`${out}/manifest.json`, JSON.stringify({ ...manifest, version }, null, 2));
   console.log(`built dist/ in ${Math.round(performance.now() - started)} ms`);
   return true;
 }
