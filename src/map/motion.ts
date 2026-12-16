@@ -23,6 +23,12 @@ export class Motion {
     return this.path.length > 0;
   }
 
+  /** Duration of the step in progress. A diagonal one is longer, so it takes longer. */
+  private get stepMs() {
+    const next = this.path[0];
+    return next && next.x !== this.tile.x && next.y !== this.tile.y ? STEP_MS * Math.SQRT2 : STEP_MS;
+  }
+
   get destination(): Point {
     return this.path.at(-1) ?? this.tile;
   }
@@ -37,28 +43,35 @@ export class Motion {
   walkTo(goal: Point, now: number, snapBeyond = SNAP_DISTANCE, blocked?: Blocked) {
     if (chebyshev(this.tile, goal) > snapBeyond) return this.place(goal);
     if (samePoint(this.destination, goal)) return;
-    const wasMoving = this.moving;
+    const next = this.path[0];
+    if (next) {
+      // Finish the step in progress, or the avatar would jump.
+      this.path = samePoint(next, goal) ? [next] : [next, ...walkPath(next, goal, blocked)];
+      return;
+    }
     this.path = walkPath(this.tile, goal, blocked);
-    if (!wasMoving) this.stepStart = now;
+    this.stepStart = now;
   }
 
   /** Queue a single step (keyboard). Only call when not moving. */
   step(next: Point, now: number) {
     if (this.moving || samePoint(next, this.tile)) return;
-    this.stepStart = now;
+    // Right after another step, go on from when that one ended, for an even pace.
+    if (now - this.stepStart > 60) this.stepStart = now;
     this.path = [next];
   }
 
+  /** Stop after the step in progress. */
   stop() {
-    this.path = [];
+    this.path.length = Math.min(1, this.path.length);
   }
 
   /** Advance to `now`. Returns true if the tile changed. */
   update(now: number): boolean {
     let changed = false;
-    while (this.path.length > 0 && now - this.stepStart >= STEP_MS) {
+    while (this.path.length > 0 && now - this.stepStart >= this.stepMs) {
+      this.stepStart += this.stepMs;
       this.tile = this.path.shift()!;
-      this.stepStart += STEP_MS;
       changed = true;
     }
     return changed;
@@ -66,9 +79,10 @@ export class Motion {
 
   /** Position for drawing, between tiles. */
   draw(now: number): Point {
+    this.update(now);
     const next = this.path[0];
     if (!next) return this.tile;
-    const t = Math.min(1, Math.max(0, (now - this.stepStart) / STEP_MS));
+    const t = Math.min(1, Math.max(0, (now - this.stepStart) / this.stepMs));
     return { x: this.tile.x + (next.x - this.tile.x) * t, y: this.tile.y + (next.y - this.tile.y) * t };
   }
 }

@@ -1,13 +1,13 @@
 # Canvases
 
-Canvases are Slack's collaborative documents. The plan is to store the map layout (areas,
-walls, decorations) in one, instead of `AREA:` messages in the state channel. Positions stay
-as messages (see [Fit for the map](#fit-for-the-map)).
+Canvases are Slack's collaborative documents. The tiles of the map are stored in one, see
+[How the map uses it](#how-the-map-uses-it). The code is `src/slack/canvas.ts`.
 
-Recorded 2026-12-02 (`output/logs/2026-12-02T17-26-19-124Z/`). The recording covers creating
-a canvas, editing the title and body, giving the workspace write access, sharing it in a DM,
-and a second user (`U07STBNTTTL`) editing it, first while the owner had it closed and then
-while it was open.
+Sources: recordings of 2026-12-02 (a second user editing) and 2026-12-16 (create, edit and delete
+lines, share, reload), and live tests on 2026-12-16 with a user's own session.
+
+**In short:** the public `canvases.*` methods refuse the browser's session, but the endpoints Slack's
+own editor uses accept it, and lines can be read and written as plain text.
 
 ## Identity
 
@@ -70,7 +70,15 @@ Clicking "New canvas":
 4: "temp:Bb05d6db5d64a26c2f1784f350acc00c6"     client temp ID
 8: 1
 ```
-There is no `api/canvases.create` call: the web client creates canvases through Quip directly.
+The answer maps each temporary ID to the real one: field 2, repeated field 3, `{1: temp ID, 2: real ID}`.
+Thread and document IDs look like `fQI9AAkLzxY` and `fQI9BAKKzHR`. Get the Slack file ID with
+`api/quip.lookupFileId {quip_thread_id}`, and the thread of a file with `api/quip.lookupThreadIds {file_ids}`.
+
+The temporary thread ID is `temp:A:` + shard + 32 hex digits. The **shard** is 3 random characters
+from `A-Z` and `a-f` (5 bits each); anything else gets `400 invalid_temp_thread_id`. The real IDs
+start with the same shard. The document ID is `temp:B` + 32 hex digits.
+
+The web client creates canvases this way, not with `api/canvases.create`.
 
 ### Open and close
 ```
@@ -86,6 +94,9 @@ way to find which sections changed.
 
 Loading the body when the canvas is opened:
 - `canvas/-/load-data/editor/1` `request_binary` = `{2:"Section/IFT9BA9tejg", 3:{1:1, 2:"IFT9AAuiuEY"}, 5:"editor", 6:1}`: the document sections (~6 KB response).
+  The answer has every line as plain text: field 2, its field 2, then repeated field 7, one per section:
+  `{1: section ID, 2: version, 3: 1 if deleted, 8: order, 12: {1: {1: "text"}}}`. They come in no
+  particular order. The thread, with its version, is field 3 next to them.
 - `canvas/-/load-data/editor/2` `{1:"<user quip id>", 5:"editor", 6:2}`: user info.
 - `canvas/-/load-data` `{1:"<quip id>"}`: small lookups.
 
@@ -115,10 +126,35 @@ Sent in batches every few seconds, not on each keystroke. A title edit (`sequenc
 }
 14: { 1:"rich_text", 2:{ 1:"rich_text_section", 2:{ 1:"text", 2:"t" } } }   block-kit-like mirror
 ```
-Body sections also carry field `22`, a CRDT update. It contains the strings `deleted` and
-`text`, run-length-encoded struct IDs and SHA-256 hash chains, so it is likely Yjs (unconfirmed).
-**Writing this by hand isn't practical.** Use the public API instead (see
-[Writing from the extension](#writing-from-the-extension)).
+#### Writing a line
+A line of text is a section whose field 12 is `{1: {1: "text"}}`. The editor also sends field 38, the
+line's history as an [Automerge](https://automerge.org) document (it starts with `85 6f 4a 83`) and
+its change hashes. **The server doesn't need it**: without field 38 it takes the text as it is. This
+is all it takes to add or replace a line:
+```
+1: {
+  1: "temp:C:<shard><25 hex digits>"   section ID, chosen by the client
+  2: 0                                 version the edit is based on; not checked
+  3: 0                                 1 = delete
+  8, 21: "bac:temp"                    order: lines are sorted by this string ("bac" once saved)
+  9: 0, 10: 0                          style: paragraph (the title has 64 and 48)
+  11: 0
+  12: { 1: { 1: "text" } }             the title has { 58: { 1: "text" } }
+  13: "", 16: { 4: 0 }, 19: 1, 20: 1, 29: 0, 35: 0, 39: 0
+  33: "<session>-<n>"                  op ID
+}
+```
+Several sections fit in one request. `session` is 12 random hex digits, and a new one per request
+with `sequence=1` is fine.
+
+Tested:
+- Sending an ID that exists **replaces** that line, also after it was deleted. So IDs computed from the
+  content's position can't produce duplicates.
+- The last write wins, whatever version field 2 says. Two writes at the same time: one of them wins whole.
+- 400 lines of 404 characters: 1.1 to 2.6 s to write, 0.4 to 0.7 s to read (270 KB). One line: 0.6 s.
+- The canvas opens normally in Slack afterwards.
+
+Not tested: writing this way to a line someone is typing in at that moment.
 
 After the server commits an edit, every subscriber gets:
 ```
@@ -192,58 +228,76 @@ A message that shares a canvas looks like this (the `text` is just the file ID):
 `visits.record`, `files.markRead`, `files.channelSettingsAllowDownloads`,
 `megaphone.notifications.list`.
 
-## Fit for the map
+## What doesn't work
 
-| Data | Changes | Store in |
-|------|---------|----------|
-| Positions, huddle tags (`MAP`, `TMPMAP`) | Many times a minute | **Messages** (unchanged). `chat.update` gives a `message_changed` with full content to every member in ~0.2 s. A canvas would give a content-free `document_update` and need a binary fetch |
-| Areas, walls, decorations, map size | Rarely, by hand | **Canvas** |
-| Per-room notes or agenda | By people | A canvas per room, linked from the map (plain Slack feature) |
+`canvases.create`, `canvases.edit`, `canvases.sections.lookup`, `canvases.access.set` and
+`conversations.canvases.create` answer `not_allowed_token_type` to the browser's xoxc token. They need
+a Slack app's token. Reading `url_private` from the page fails too (CORS).
 
-Why a canvas suits the layout:
-- **Readable and editable in Slack.** A layout table can be fixed by hand without the extension.
-- **Permissions.** The owner can give the workspace `read` and a few people `write`, which locks the layout. State-channel messages can only be edited by their author.
-- **Version history.** Canvases keep it (`team_pref_version_history_enabled`).
-- **Less noise.** Areas stop cluttering `#virtual-space`.
+## How the map uses it
 
-### Proposed layout format
-One canvas, titled `Virtual Space Layout`, pinned or tabbed in `#virtual-space`. Its file ID is
-found via the channel's canvas tab (or a pinned message; exact lookup call still to confirm). Each object is
-one line, in the same style as `protocol.ts`, so the parser is shared:
+| Data | Changes | Stored in |
+|------|---------|-----------|
+| Positions, avatars, which tileset | Often, or by their owner | **Messages** in `#virtual-space` (`src/state/protocol.ts`) |
+| Areas: who has which part of the map | When someone joins or moves one | **Canvas** |
+| Tiles: floors, walls, furniture | By anyone | **Canvas** |
+
+The first client that finds no canvas creates one, gives the workspace `write` access and posts
+`CANVAS <file> <thread> <document>` in `#virtual-space`. If two do it at once, the oldest message counts.
+
+### Format
+First, one line per area, for a person (`U...`) or a channel (`C...`): `x y width height` in tiles.
 ```
-AREA:U073UCS51V5 10,10,5,5
-AREA:C0CNEVC1JAJ 30,10,12,8
-WALL 0,0,60,1
-DECO plant 14,22
-DECO desk 31,11 rot=90
+AREA U073UCS51V5 91 97 5 5
+AREA C0CNEVC1JAJ 91 104 14 10
+AREA C0CNXYZ1234 deleted
 ```
-One line per section means each object has its own section ID. An edit then only touches its
-own section, so concurrent edits from two people don't conflict.
+- A deleted area keeps its line, because lines that go missing are put back (see [Damage](#damage)).
+- If two areas overlap (two people placed one at the same moment), everyone sees the one with the
+  higher ID at the nearest free spot, and one client saves it there.
+- Until v0.1.1, areas were messages in `#virtual-space` (`AREA:`, `TMPAREA:`). Those still count for
+  areas without a line here, and one client copies them to the canvas. The messages are left alone.
 
-### Reading from the extension
-1. On boot: get the body. Options, in order of preference (to test):
-   - `GET url_private` with the session cookie. Returns HTML; parse lines from `<p>` or `<li>`.
-   - `canvases.sections.lookup {canvas_id, criteria:{contains_text:"AREA:"}}` (public API) returns section IDs only, not text, so it's useful for edits but not reads.
-   - `canvas/-/load-data/editor/1` (binary; last resort).
-2. Subscribe with `temp_channel_sub {channel_id:<file>}` and listen for `document_update` and `file_change` on that file. On each one, re-read the body, debounced (layout changes are rare).
-3. Optional: render other people's in-progress edits from `document_change` text. Not needed.
-
-### Writing from the extension
-Use the documented methods. They take the same xoxc token on `/api/*`, but this **still needs
-testing** because the recording only exercised the Quip endpoints:
+Then one line per row of the map and layer, 404 characters:
 ```
-canvases.create          {title, document_content:{type:"markdown", markdown:"..."}, channel_id?}
-canvases.edit            {canvas_id, changes:[{operation:"replace"|"insert_after"|"insert_at_end"|"delete",
-                                               section_id?, document_content:{type:"markdown", markdown:"AREA:U... 1,2,3,4"}}]}
-canvases.sections.lookup {canvas_id, criteria:{contains_text:"AREA:U073UCS51V5"}}  -> {sections:[{id:"temp:C:..."}]}
-canvases.access.set      {canvas_id, access_level:"read"|"write", channel_ids?|user_ids?}
-conversations.canvases.create {channel_id, document_content}   channel tab canvas
+F007000000380B0B0B...
 ```
-To move an area: `sections.lookup` its line, then `canvases.edit replace` on that section ID.
+- `F` (floors and walls) or `O` (furniture), then the row, `000` to `199`.
+- Two characters per tile: its number in base 62, with the digits `0-9A-Za-z`. `00` is empty. Only
+  letters and digits, because canvases treat other characters as formatting. That gives 3,844 numbers.
+- Numbers are in `src/map/tiles.json`, see [tileset.md](tileset.md). Furniture is written at the
+  bottom-left tile it covers.
+- Above the rows there is a title and a note asking people not to edit or delete the canvas.
+- A row that isn't there is empty. Lines that don't match are ignored.
 
-### To probe next
-1. Does `canvases.edit` accept the xoxc token from the page? (Expect yes; all `/api/*` calls do.)
-2. What does `url_private` return for a canvas with the cookie: HTML, and with what markup per line?
-3. Does `document_update` reach a client that called `temp_channel_sub` but never `files.open`?
-4. Can a user with `read` access receive `document_change` and `document_update`?
-5. How does `canvases.sections.lookup` match when two lines share a prefix (`AREA:U1` vs `AREA:U12`)? End the search text with a space to avoid it.
+Each line's section ID is computed from its layer and number, or from the Slack ID of the area, so
+nobody can add one twice.
+
+### Saving
+Changes show right away and are saved 0.6 s later: read the canvas, apply the changes, write the rows
+they touch. So two people can edit the same row, unless both save within about a second: then the
+last one wins and the other's tiles in that row are lost.
+
+An area and its tiles are saved in the same write, so a room never arrives without its furniture.
+
+### Damage
+Anyone in the workspace can edit the canvas by hand, so clients watch over it. Each keeps the lines it
+has seen, also in `localStorage`.
+- **Lines removed or broken**: the map itself never removes a line, so the client puts its own back. The
+  same goes for the title and the note when the note was changed. A row changed into another valid
+  row counts as an edit.
+- **Canvas deleted**: a client creates a new one from its rows and posts `CANVAS ... REPLACES <old file>`.
+  `files.info` tells it was deleted: `file_deleted` counts for one client (the one with the lowest user
+  ID online) and for the creator. `file_not_found` counts only for the creator, as others may get it
+  for lack of access. Tested: after `files.delete`, whoever deleted the canvas gets `file_deleted`, and
+  it shows in `files.recentlyDeleted`. Not tested: what other people get.
+
+### Updates
+`temp_channel_sub {channel_id: <file>}` on Slack's WebSocket asks for the canvas's events
+(`src/main-world.ts`). On each `document_update` the client reads the canvas again. It also does so
+once a minute, in case an event got lost.
+
+### Still to check with a second user
+1. Whether someone who never opened the canvas can read and write it with only the workspace's access.
+2. Whether they get `document_update` after `temp_channel_sub` alone, without `files.open`. If not,
+   the once-a-minute read covers it.

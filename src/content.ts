@@ -35,7 +35,8 @@ window.addEventListener("message", (e: MessageEvent<{ source?: string; type?: st
   setTimeout(() => location.reload(), 1000);
 });
 
-const toMain = (msg: Omit<ContentToMain, "source">) => window.postMessage({ source: FROM_CONTENT, ...msg }, location.origin);
+type WithoutSource<T> = T extends unknown ? Omit<T, "source"> : never;
+const toMain = (msg: WithoutSource<ContentToMain>) => window.postMessage({ source: FROM_CONTENT, ...msg }, location.origin);
 
 async function waitForBody() {
   while (!document.body) await new Promise((r) => setTimeout(r, 50));
@@ -83,7 +84,7 @@ async function main() {
     const { api, userId } = await connect();
     log("connected as", userId, "team", api.teamId);
     const instance = new App(api, userId);
-    view = new MapView(instance, root);
+    view = new MapView(instance, root, peopleRoot);
     people = new PeoplePanel(instance, peopleRoot, (user) => {
       const tile = instance.motions.get(user)?.tile;
       if (!tile) return;
@@ -97,7 +98,10 @@ async function main() {
     meeting.setMapOpen(root.classList.contains("vs-open"));
     app = instance;
     for (const e of early.splice(0)) instance.handle(e);
-    await instance.start((ids) => toMain({ type: "presence-ids", ids }));
+    await instance.start(
+      (ids) => toMain({ type: "presence-ids", ids }),
+      (file) => toMain({ type: "watch-file", file }),
+    );
     log("ready");
   } catch (e) {
     console.error("[virtual-space]", e);

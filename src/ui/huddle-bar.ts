@@ -1,5 +1,6 @@
 import type { App } from "../app";
 import type { HuddleCallState, VideoTile } from "../huddle/chime";
+import { lineIcon as icon } from "./icons";
 
 /**
  * The meeting dock, after soworker's (itself a port of omoffice's MeetingDock):
@@ -450,9 +451,6 @@ export function grid(n: number, aspects: number[], w: number, h: number): [numbe
   return column < row ? [1, n] : [n, 1];
 }
 
-/** Line icons (Lucide, ISC license), drawn in the current text color. */
-const icon = (body: string) =>
-  `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const SLASH = `<line x1="2" x2="22" y1="2" y2="22"/>`;
 const HEADPHONES = `<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>`;
 const VIDEO = `<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>`;

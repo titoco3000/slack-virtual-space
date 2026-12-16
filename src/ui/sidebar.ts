@@ -27,6 +27,9 @@ const ACTIVITY_SELECTORS = ['[data-qa="tab_rail_activity_button"]', '[data-qa*="
 /** The people list can shrink to this; below COMPACT it shows faces only. */
 const PEOPLE_MIN = 50;
 const COMPACT = 120;
+const PEOPLE_DEFAULT = 260;
+/** Room for the edit tools, which take the place of the list. */
+const TOOLS_MIN = 250;
 const PEOPLE_WIDTH_KEY = "vs-people-width";
 const onActivity = () => /\/activity(\/|$)/.test(location.pathname);
 const ICON = ".p-tab_rail__button__icon";
@@ -293,25 +296,24 @@ export class Sidebar {
       const top = sidebar?.top ?? rail?.top ?? 0;
       map = { left, top, width: window.innerWidth - left, height: (sidebar?.bottom ?? window.innerHeight) - top };
     }
-    this.people.style.display = sidebar ? "" : "none";
-    this.resizer.style.display = sidebar ? "" : "none";
-    if (sidebar) {
-      // The people list takes its own width from Slack's sidebar's left edge; the map fills the
-      // rest, keeping Slack's gap between the panels.
-      const gap = Math.max(0, map.left - sidebar.right);
-      const right = map.left + map.width;
-      const width = Math.round(Math.min(Math.max(this.peopleWidth ?? sidebar.width, PEOPLE_MIN), (right - sidebar.left) / 2));
-      const left = sidebar.left + width + gap;
-      map = { left, top: map.top, width: right - left, height: map.height };
-      place(this.people, { left: sidebar.left, top: sidebar.top, width, height: sidebar.height }, sidebarEl);
-      this.people.classList.toggle("vs-compact", width < COMPACT);
-      Object.assign(this.resizer.style, {
-        left: `${sidebar.left + width - 3}px`,
-        top: `${sidebar.top}px`,
-        width: `${gap + 6}px`,
-        height: `${sidebar.height}px`,
-      });
-    }
+    // The people list takes its own width from the left edge; the map fills the rest, keeping
+    // Slack's gap between the panels. Some pages, such as Activity, have no sidebar panel.
+    const { top, height } = sidebar ?? map;
+    const start = sidebar?.left ?? map.left;
+    const gap = sidebar ? Math.max(0, map.left - sidebar.right) : 1;
+    const right = map.left + map.width;
+    const min = this.people.classList.contains("vs-tools-open") ? TOOLS_MIN : PEOPLE_MIN;
+    const width = Math.round(Math.min(Math.max(this.peopleWidth ?? sidebar?.width ?? PEOPLE_DEFAULT, min), (right - start) / 2));
+    const left = start + width + gap;
+    map = { left, top: map.top, width: right - left, height: map.height };
+    place(this.people, { left: start, top, width, height }, sidebarEl ?? primaryEl);
+    this.people.classList.toggle("vs-compact", width < COMPACT);
+    Object.assign(this.resizer.style, {
+      left: `${start + width - 3}px`,
+      top: `${top}px`,
+      width: `${gap + 6}px`,
+      height: `${height}px`,
+    });
     place(this.view, map, primaryEl);
   }
 }

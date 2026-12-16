@@ -15,6 +15,7 @@ let primary: WebSocket | null = null;
 let slackPresenceIds: string[] = [];
 let mapPresenceIds = new Set<string>();
 let ownSubId = 900_000;
+let watchedFile: string | null = null;
 
 type WithoutSource<T> = T extends unknown ? Omit<T, "source"> : never;
 type Payload = WithoutSource<MainToContent>;
@@ -22,12 +23,21 @@ const post = (msg: Payload) => window.postMessage({ source: FROM_MAIN, ...msg },
 
 const union = () => [...new Set([...slackPresenceIds, ...mapPresenceIds])];
 
+/** Slack sends a canvas's events only to connections that asked for them. */
+function watchFile() {
+  if (!watchedFile || primary?.readyState !== NativeWebSocket.OPEN) return;
+  NativeWebSocket.prototype.send.call(primary, JSON.stringify({ type: "temp_channel_sub", channel_id: watchedFile, id: ownSubId++ }));
+}
+
 class HookedWebSocket extends NativeWebSocket {
   constructor(url: string | URL, protocols?: string | string[]) {
     super(url, protocols);
     if (!isSlackRealtime(String(url))) return;
     primary = this;
-    this.addEventListener("open", () => post({ type: "ws-open" }));
+    this.addEventListener("open", () => {
+      post({ type: "ws-open" });
+      watchFile();
+    });
     this.addEventListener("message", (e: MessageEvent) => {
       if (typeof e.data !== "string") return;
       // Cheap pre-filter before parsing every frame.
@@ -63,7 +73,10 @@ window.WebSocket = HookedWebSocket as typeof WebSocket;
 
 window.addEventListener("message", (e: MessageEvent<ContentToMain>) => {
   if (e.source !== window || e.data?.source !== FROM_CONTENT) return;
-  if (e.data.type === "presence-ids") {
+  if (e.data.type === "watch-file") {
+    watchedFile = e.data.file;
+    watchFile();
+  } else if (e.data.type === "presence-ids") {
     const next = new Set(e.data.ids);
     const changed = next.size !== mapPresenceIds.size || [...next].some((id) => !mapPresenceIds.has(id));
     mapPresenceIds = next;

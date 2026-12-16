@@ -3,8 +3,8 @@ import { evaluate, hostOf, proximityGroup, quietSpot, type ActiveHuddle, type Ru
 import type { Area } from "../src/state/store";
 
 const areas: Area[] = [
-  { key: "UA", kind: "user", rect: { x: 100, y: 100, w: 5, h: 5 }, ts: "1.0", author: "UA" },
-  { key: "C0CHAN", kind: "channel", rect: { x: 200, y: 200, w: 10, h: 10 }, ts: "1.0", author: "UA" },
+  { key: "UA", kind: "user", rect: { x: 100, y: 100, w: 5, h: 5 }},
+  { key: "C0CHAN", kind: "channel", rect: { x: 200, y: 200, w: 10, h: 10 }},
 ];
 
 const huddles = (...hs: ActiveHuddle[]) => new Map(hs.map((h) => [h.channel, h]));

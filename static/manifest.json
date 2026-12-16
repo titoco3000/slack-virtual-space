@@ -25,5 +25,15 @@
   ],
   "background": {
     "service_worker": "background.js"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "tileset/*"
+      ],
+      "matches": [
+        "https://app.slack.com/*"
+      ]
+    }
+  ]
 }

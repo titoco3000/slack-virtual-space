@@ -25,5 +25,13 @@ export const STEPS_PER_SECOND = 8;
 /** Minimum interval between position updates while walking with the keyboard. */
 export const KEY_SYNC_INTERVAL_MS = 1500;
 
-/** The state channel: positions and areas. */
+/** The state channel: positions, and where the canvas is. */
 export const STATE_CHANNEL = "virtual-space";
+/** Canvas with the map's areas and tiles. */
+export const MAP_CANVAS_TITLE = "Virtual Space map data - do not edit or delete";
+/** Shown at the top of that canvas. Plain words only: it is compared with what Slack returns. */
+export const MAP_CANVAS_NOTE = [
+  "This canvas stores the office map of the Virtual Space extension: who has which area, and the floors, walls and furniture that everyone sees.",
+  "Please do not edit or delete it. To change the map, open Map in the left sidebar of Slack and choose Edit, then Edit map.",
+  "The codes below are the map itself: one line per area, then one line per row of tiles.",
+];

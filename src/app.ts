@@ -2,6 +2,8 @@
  * Orchestrates the map: shared state in the state channel, presence, avatar motion, own
  * position sync and the huddle rules. UI components read from it and call its actions.
  */
+import { furnish, Layout, type Cell, type Layer } from "./map/layout";
+import { createCanvas, readLines, titleLine, writeLines, type CanvasLine, type CanvasRef } from "./slack/canvas";
 import { ChimeHuddle } from "./huddle/chime";
 import { evaluate, hostOf, quietSpot, type Action, type ActiveHuddle, type ZoneKey } from "./huddle/rules";
 import { HuddleTracker } from "./huddle/tracker";
@@ -10,12 +12,14 @@ import { Motion } from "./map/motion";
 import { centerFreeArea } from "./map/placement";
 import type { SlackEvent } from "./slack/bridge";
 import { SlackApiError, type FreeWilly, type SlackApi, type SlackMessage, type SlackUser } from "./slack/api";
-import { serialize, type HuddleTag, type StateMessage } from "./state/protocol";
-import { Store, validAreaRect, type Area, type RawMessage } from "./state/store";
+import { serialize, type HuddleTag, type WrittenMessage } from "./state/protocol";
+import { areaText, parseArea, Store, validAreaRect, type Area, type RawMessage } from "./state/store";
 import {
   JOIN_RETRY_MS,
   KNOCK_RETRY_MS,
   KEY_SYNC_INTERVAL_MS,
+  MAP_CANVAS_NOTE,
+  MAP_CANVAS_TITLE,
   MAP_SIZE,
   PERSONAL_AREA_SIZE,
   STATE_CHANNEL,
@@ -53,7 +57,7 @@ export class App {
 
   private myMapTs?: string;
   private prevGroup = new Set<string>();
-  private pendingSync: StateMessage | null = null;
+  private pendingSync: WrittenMessage | null = null;
   private syncing = false;
   private lastSyncAt = 0;
   private keyboardWalking = false;
@@ -76,11 +80,37 @@ export class App {
   private sentTag = "";
   private listeners = new Set<() => void>();
   private postPresence: (ids: string[]) => void = () => {};
+  private watchFile: (file: string) => void = () => {};
+
+  /** Tiles of the map, shared through a canvas, together with the areas. */
+  readonly layout = new Layout();
+  private canvas: CanvasRef | undefined;
+  /** Whether the canvas was read at least once, so we know which areas exist. */
+  private canvasRead = false;
+  /** Edits not saved yet, by layer and position; newest wins. */
+  private unsaved = new Map<string, Cell>();
+  /** The same for areas, null for deleted ones. */
+  private unsavedAreas = new Map<string, Rect | null>();
+  private savingTiles = false;
+  /** Every line with data seen so far, by ID (F007, AREA C0123): what to put back if the canvas is damaged. */
+  private rows = new Map<string, string>();
+  private readonly backupKey: string;
+  private repairedAt = -Infinity;
+  private opening: Promise<void> | undefined;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Rooms seen without tiles -> since when. */
+  private emptyRooms = new Map<string, number>();
 
   constructor(
     readonly api: SlackApi,
     readonly me: string,
   ) {
+    this.backupKey = `vs-map-${api.teamId}`;
+    for (const l of (localStorage.getItem(this.backupKey) ?? "").split("\n")) {
+      const id = lineId(l);
+      if (id) this.rows.set(id, l);
+    }
     this.chime = new ChimeHuddle(api, me);
     this.chime.onChange(() => this.emit());
   }
@@ -105,8 +135,9 @@ export class App {
 
   // ---------------------------------------------------------------- startup
 
-  async start(postPresence: (ids: string[]) => void) {
+  async start(postPresence: (ids: string[]) => void, watchFile: (file: string) => void) {
     this.postPresence = postPresence;
+    this.watchFile = watchFile;
     this.setStatus("Finding #" + STATE_CHANNEL + "…");
     await this.bootstrapChannel();
 
@@ -116,6 +147,9 @@ export class App {
     for (const p of this.store.positions.values()) this.motions.set(p.user, new Motion(p.target ?? p.pos));
 
     await this.loadMembers().catch((e) => console.warn("[virtual-space] users.list failed", e));
+    this.showAreas(); // from this browser's copy, in case the canvas can't be read
+    // The map still works without its canvas, so a problem here doesn't stop it.
+    await this.openLayout().catch((e) => console.warn("[virtual-space] opening the map's canvas", e));
     await this.ensureOwnState();
     this.store.onChange(() => this.onStoreChange());
     this.onStoreChange();
@@ -123,8 +157,11 @@ export class App {
 
     setInterval(() => this.tick(performance.now()), 50);
     setInterval(() => void this.refreshHuddles().catch(() => {}), 60_000);
-    setInterval(() => void this.ensureTempUsers(), 5_000);
+    setInterval(() => void this.ensureAreas(), 5_000);
     setInterval(() => void this.loadMembers().catch(() => {}), 10 * 60_000);
+    setInterval(() => void this.furnishRooms().catch((e) => console.warn("[virtual-space] new rooms", e)), 5_000);
+    // In case a realtime event got lost.
+    setInterval(() => this.queueReload(0), 60_000);
 
     this.ready = true;
     this.setStatus("");
@@ -137,21 +174,10 @@ export class App {
     this.stateChannel = state.id;
   }
 
-  /** Own personal area and MAP message, created on first use. */
+  /** Own area and MAP message, created on first use. */
   private async ensureOwnState() {
-    const areaTs = this.store.personalAreaTs(this.me);
-    let area = this.store.areas.find((a) => a.key === this.me);
-    if (!area || area.temp || area.moved) {
-      // Someone gave me a temporary area before I ran the map, or my area was written for the
-      // old, bigger map: keep the spot it is shown at.
-      const rect = area?.rect ?? centerFreeArea(this.store.areas.map((a) => a.rect));
-      if (!rect) throw new Error("The map is full");
-      const text = serialize({ kind: "area", key: this.me, rect });
-      if (areaTs) await this.api.updateMessage(this.stateChannel, areaTs, text);
-      else await this.postState(text);
-      if (areaTs) this.store.upsert({ ts: areaTs, user: this.me, text });
-      area = this.store.areas.find((a) => a.key === this.me);
-    }
+    this.ensureOwnArea();
+    const area = this.store.areas.find((a) => a.key === this.me);
 
     const maps = this.store.ownMessages(this.me, "map");
     this.myMapTs = maps[0]?.raw.ts;
@@ -161,6 +187,13 @@ export class App {
     const start = known ? (known.target ?? known.pos) : areaCenter(area?.rect);
     this.motions.set(this.me, new Motion(start));
     if (!known || known.temp || known.moved) await this.syncNow({ kind: "map", pos: start });
+  }
+
+  private ensureOwnArea() {
+    if (!this.canvasRead || this.store.areas.some((a) => a.key === this.me)) return;
+    const rect = centerFreeArea(this.store.areas.map((a) => a.rect));
+    if (!rect) throw new Error("The map is full");
+    this.setArea(this.me, rect);
   }
 
   private async postState(text: string): Promise<string> {
@@ -182,6 +215,10 @@ export class App {
         this.emit();
         return;
       }
+      case "document_update":
+      case "file_deleted":
+        if (e.file_id === this.canvas?.file) this.queueReload();
+        return;
       case "message":
         if (e.channel !== this.stateChannel) return;
         if (e.subtype === "message_changed") {
@@ -230,12 +267,16 @@ export class App {
       if (p.user === this.me) continue;
       const motion = this.motions.get(p.user);
       if (!motion) this.motions.set(p.user, new Motion(p.target ?? p.pos));
-      else motion.walkTo(p.target ?? p.pos, now);
+      else motion.walkTo(p.target ?? p.pos, now, undefined, this.layout.blocked);
+    }
+    if (this.store.canvas && this.store.canvas.file !== this.canvas?.file) {
+      void this.openLayout().catch((e) => console.warn("[virtual-space] opening the map's canvas", e));
     }
     const ids = [...this.store.positions.keys()];
     this.postPresence([...new Set([...ids, ...this.members])]);
     void this.loadUsers(ids);
     void this.loadChannelAreas();
+    this.emit();
   }
 
   private loadingUsers = new Set<string>();
@@ -281,57 +322,47 @@ export class App {
     this.emit();
   }
 
-  /**
-   * Online members who never ran the map get a temporary area and position (TMPAREA/TMPMAP) so
-   * they show up. One client does it: the lowest user ID among online map users. That client also
-   * rewrites channel and temporary areas left from the old, bigger map where they are shown.
-   * Personal areas only their owner can rewrite; until then everyone shows them at the same spot.
-   */
-  private creatingTemps = false;
-  private async ensureTempUsers() {
-    if (!this.ready || this.creatingTemps) return;
+  private ensuringAreas = false;
+  /** Picks one client for shared chores: the lowest user ID among online map users. */
+  private isLeader(): boolean {
     const mapUsers = [...this.store.positions.values()].filter((p) => !p.temp && this.isOnline(p.user)).map((p) => p.user);
-    if (mapUsers.sort()[0] !== this.me) return;
-    await this.rewriteMovedAreas();
-    const missing = [...this.members].filter(
-      (u) => u !== this.me && this.isOnline(u) && !this.store.positions.has(u) && !this.tempTried.has(u),
-    );
-    if (missing.length === 0) return;
-    this.creatingTemps = true;
+    return mapUsers.sort()[0] === this.me;
+  }
+
+  /**
+   * Shared chores of one client, the lowest user ID among online map users:
+   * - Online members who never ran the map get an area and a temporary position (TMPMAP), so they
+   *   show up.
+   * - Areas that the canvas doesn't have as they are shown get saved there, such as those that older
+   *   versions kept in messages.
+   */
+  private async ensureAreas() {
+    if (!this.ready || !this.canvasRead || this.ensuringAreas) return;
+    this.ensuringAreas = true;
     try {
-      for (const u of missing) {
+      this.ensureOwnArea();
+      if (!this.isLeader()) return;
+      const unsaved = () => this.store.areas.filter((a) => a.unsaved);
+      if (unsaved().length > 0) {
+        await this.openLayout(); // someone may have saved them by now
+        for (const a of unsaved()) this.setArea(a.key, a.rect);
+      }
+      for (const p of [...this.store.positions.values()]) {
+        if (p.temp && p.moved) await this.postState(serialize({ kind: "tmpmap", user: p.user, pos: p.pos }));
+      }
+      for (const u of this.members) {
+        if (u === this.me || !this.isOnline(u) || this.store.positions.has(u) || this.tempTried.has(u)) continue;
         this.tempTried.add(u);
         const existing = this.store.areas.find((a) => a.key === u);
         const rect = existing?.rect ?? centerFreeArea(this.store.areas.map((a) => a.rect));
         if (!rect) return;
-        if (!existing) await this.postState(serialize({ kind: "tmparea", user: u, rect }));
+        if (!existing) this.setArea(u, rect);
         await this.postState(serialize({ kind: "tmpmap", user: u, pos: areaCenter(rect) }));
       }
     } catch (e) {
-      console.warn("[virtual-space] temporary users", e);
+      console.warn("[virtual-space] areas", e);
     } finally {
-      this.creatingTemps = false;
-    }
-  }
-
-  private async rewriteMovedAreas() {
-    const moved = this.store.areas.filter((a) => a.moved && (a.kind === "channel" || a.temp));
-    const temps = [...this.store.positions.values()].filter((p) => p.temp && p.moved);
-    if (moved.length === 0 && temps.length === 0) return;
-    this.creatingTemps = true;
-    try {
-      for (const a of moved) {
-        if (a.kind === "channel") await this.saveChannelArea(a.key, a.rect);
-        else await this.moveTempArea(a.key, a.rect);
-      }
-      for (const p of temps) {
-        if (moved.some((a) => a.key === p.user)) continue; // moveTempArea rewrote it
-        await this.postState(serialize({ kind: "tmpmap", user: p.user, pos: p.pos }));
-      }
-    } catch (e) {
-      console.warn("[virtual-space] rewriting old areas", e);
-    } finally {
-      this.creatingTemps = false;
+      this.ensuringAreas = false;
     }
   }
 
@@ -498,9 +529,9 @@ export class App {
   walkTo(goal: Point) {
     const m = this.myMotion;
     if (!m) return;
-    goal = clampToMap(goal);
+    goal = this.layout.nearestFree(clampToMap(goal));
     this.keyboardWalking = false;
-    m.walkTo(goal, performance.now(), Infinity);
+    m.walkTo(goal, performance.now(), Infinity, this.layout.blocked);
     // Others see a jump to the destination and animate the walk themselves.
     this.queueSync({ kind: "map", pos: m.destination });
   }
@@ -509,19 +540,35 @@ export class App {
     const m = this.myMotion;
     if (!m) return;
     const now = performance.now();
-    if (m.moving && this.keyboardWalking) return; // one step at a time
-    m.stop(); // keys override a click walk
-    m.step(clampToMap({ x: m.tile.x + dx, y: m.tile.y + dy }), now);
+    m.update(now);
+    if (m.moving) {
+      // One step at a time. Keys override a click walk.
+      if (!this.keyboardWalking) m.stop();
+      this.keyboardWalking = true;
+      return;
+    }
+    const next = this.freeStep(m.tile, dx, dy);
+    if (!next) return;
+    m.step(next, now);
     this.keyboardWalking = true;
     this.lastStepAt = now;
   }
 
-  private queueSync(msg: StateMessage) {
+  /** Where a key press leads: slides along walls and furniture, null if there is no way. */
+  private freeStep(from: Point, dx: number, dy: number): Point | null {
+    const free = (x: number, y: number) => !this.layout.blocked({ x: from.x + x, y: from.y + y });
+    if (free(dx, dy) && (!dx || !dy || (free(dx, 0) && free(0, dy)))) return { x: from.x + dx, y: from.y + dy };
+    if (dx && dy && free(dx, 0)) return { x: from.x + dx, y: from.y };
+    if (dx && dy && free(0, dy)) return { x: from.x, y: from.y + dy };
+    return null;
+  }
+
+  private queueSync(msg: WrittenMessage) {
     this.pendingSync = msg;
     void this.flushSync();
   }
 
-  private async syncNow(msg: StateMessage) {
+  private async syncNow(msg: WrittenMessage) {
     this.pendingSync = msg;
     await this.flushSync();
   }
@@ -570,6 +617,9 @@ export class App {
         this.queueSync({ kind: "map", pos: me.tile });
       }
     }
+
+    // A wall or some furniture was put where I stand: step out of it.
+    if (me && !me.moving && this.layout.blocked(me.tile)) this.walkTo(me.tile);
 
     // Announce huddle changes (joined, left, busy in a normal Slack huddle).
     if (me && !this.syncing && tagKey(this.myTag()) !== this.sentTag) {
@@ -717,45 +767,246 @@ export class App {
 
   // ---------------------------------------------------------------- editing
 
-  async moveOwnArea(rect: Rect) {
-    if (!this.canPlace(this.me, "user", rect)) throw new Error("That spot is taken");
-    const text = serialize({ kind: "area", key: this.me, rect });
-    const ts = this.store.personalAreaTs(this.me);
-    if (ts) {
-      await this.api.updateMessage(this.stateChannel, ts, text);
-      this.store.upsert({ ts, user: this.me, text });
-    } else await this.postState(text);
-  }
-
-  /** Move someone's temporary area; their avatar moves with it while they have no MAP. */
-  async moveTempArea(user: string, rect: Rect) {
-    if (!this.canPlace(user, "user", rect)) throw new Error("That spot is taken");
-    const old = this.store.areas.find((a) => a.key === user)?.rect;
-    const pos = this.store.positions.get(user);
-    await this.postState(serialize({ kind: "tmparea", user, rect }));
-    if (pos?.temp) {
-      const next = old ? { x: pos.pos.x + rect.x - old.x, y: pos.pos.y + rect.y - old.y } : areaCenter(rect);
-      await this.postState(serialize({ kind: "tmpmap", user, pos: clampToMap(next) }));
+  /** Create, move or (rect = null) delete an area. Its tiles go along. */
+  async saveArea(key: string, rect: Rect | null, channelName?: string) {
+    const old = this.store.areas.find((a) => a.key === key);
+    const kind = key === this.me || old?.kind === "user" ? "user" : "channel";
+    if (rect && !this.canPlace(key, kind, rect)) throw new Error("That spot is taken or the size isn't allowed");
+    if (channelName) this.channelNames.set(key, channelName);
+    this.setArea(key, rect);
+    if (old) this.editTiles(this.layout.moveRoom(old.rect, rect));
+    if (kind === "channel") {
+      if (rect) void this.refreshHuddles();
+      return;
     }
-    for (const ts of this.store.supersededTempTs(this.me, user)) {
+    // People who haven't run the map move with their area.
+    const pos = this.store.positions.get(key);
+    if (!old || !rect || !pos?.temp) return;
+    const next = { x: pos.pos.x + rect.x - old.rect.x, y: pos.pos.y + rect.y - old.rect.y };
+    await this.postState(serialize({ kind: "tmpmap", user: key, pos: clampToMap(next) }));
+    for (const ts of this.store.supersededTempTs(this.me, key)) {
       await this.api.deleteMessage(this.stateChannel, ts).catch(() => {});
       this.store.remove(ts);
     }
   }
 
-  /** Create, move or (rect = null) delete a channel area. */
-  async saveChannelArea(channel: string, rect: Rect | null, name?: string) {
-    if (rect && !this.canPlace(channel, "channel", rect)) throw new Error("Areas can't overlap");
-    if (name) this.channelNames.set(channel, name);
-    await this.postState(serialize({ kind: "area", key: channel, rect }));
-    for (const ts of this.store.supersededAreaTs(this.me, channel)) {
-      await this.api.deleteMessage(this.stateChannel, ts).catch(() => {});
-      this.store.remove(ts);
+  /** Shows an area right away and saves it shortly after, in the same write as its tiles. */
+  private setArea(key: string, rect: Rect | null) {
+    if (!this.canvasRead) throw new Error("The map's canvas can't be read right now");
+    this.unsavedAreas.set(key, rect);
+    this.showAreas();
+    this.queueSave();
+  }
+
+  private showAreas() {
+    const saved = new Map<string, Rect | null>();
+    for (const line of this.rows.values()) {
+      const a = parseArea(line);
+      if (a) saved.set(a.key, a.rect);
     }
-    if (rect) void this.refreshHuddles();
+    this.store.setAreas(new Map([...saved, ...this.unsavedAreas]));
+  }
+
+  // ---------------------------------------------------------------- tiles
+
+  /** Opens the map's canvas, creating it the first time anyone needs it. */
+  private openLayout(): Promise<void> {
+    // One at a time, or two could each create a canvas.
+    return (this.opening ??= this.readLayout().finally(() => (this.opening = undefined)));
+  }
+
+  private async readLayout() {
+    if (!this.store.canvas) await this.newCanvas();
+    else if (await this.canvasIsGone()) await this.newCanvas(this.store.canvas.file);
+    this.canvas = this.store.canvas!;
+    this.watchFile(this.canvas.file);
+    await this.repair(this.takeLines(await readLines(this.api, this.canvas)));
+    this.emit();
+  }
+
+  /** Creates the canvas, with the rows I know if it replaces a deleted one. */
+  private async newCanvas(replaces?: string) {
+    const canvas = await createCanvas(this.api, MAP_CANVAS_TITLE, [...NOTE_LINES, ...[...this.rows.values()].map(rowLine)]);
+    await this.postState(serialize({ kind: "canvas", canvas, replaces }));
+  }
+
+  /**
+   * Whether the canvas was deleted and it is on me to replace it. Slack may answer "not found" both
+   * for deleted files and for ones I can't see, so that only counts for whoever created it.
+   */
+  private async canvasIsGone(): Promise<boolean> {
+    try {
+      const { file } = await this.api.call<{ file: { mode?: string } }>("files.info", { file: this.store.canvas!.file });
+      return file.mode === "tombstone" && this.isLeader();
+    } catch (e) {
+      const code = e instanceof SlackApiError ? e.code : "";
+      if (code === "file_deleted") return this.isLeader() || this.store.canvasAuthor === this.me;
+      return code === "file_not_found" && this.store.canvasAuthor === this.me;
+    }
+  }
+
+  /**
+   * Shows the canvas's rows and areas. The map never removes a line, so one I knew that is gone or unreadable
+   * was damaged by someone editing the canvas by hand: keep mine. Returns the lines to put back.
+   */
+  private takeLines(lines: string[]): CanvasLine[] {
+    const found = new Map(lines.flatMap((l) => (lineId(l) ? [[lineId(l)!, l.trim()] as const] : [])));
+    const lost = [...this.rows].filter(([id]) => !found.has(id)).map(([, l]) => rowLine(l));
+    this.rows = new Map([...this.rows, ...found]);
+    this.backUp();
+    this.layout.load([...this.rows.values()]);
+    this.layout.set([...this.unsaved.values()]);
+    this.canvasRead = true;
+    this.showAreas();
+    const present = new Set(lines.map((l) => l.trim()));
+    const noted = MAP_CANVAS_NOTE.every((l) => present.has(l));
+    return noted ? lost : [titleLine(MAP_CANVAS_TITLE), ...NOTE_LINES, ...lost];
+  }
+
+  private async repair(lines: CanvasLine[]) {
+    const now = performance.now();
+    // Not more often, as each write makes everyone read the canvas again.
+    if (lines.length === 0 || now - this.repairedAt < 30_000) return;
+    this.repairedAt = now;
+    await writeLines(this.api, this.canvas!, MAP_CANVAS_TITLE, lines);
+  }
+
+  /** Keeps the rows in this browser, in case the canvas is damaged or deleted while nobody is on the map. */
+  private backUp() {
+    try {
+      localStorage.setItem(this.backupKey, [...this.rows.values()].join("\n"));
+    } catch {
+      // No space left: the other clients have one.
+    }
+  }
+
+  private queueReload(delay = 400) {
+    clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => {
+      if (!this.canvas || this.savingTiles) return; // saving reads it too
+      void this.openLayout().catch((e) => console.warn("[virtual-space] reading tiles", e));
+    }, delay);
+  }
+
+  /** Shows tile changes right away and saves them shortly after. */
+  editTiles(cells: Cell[]) {
+    if (cells.length === 0 || !this.canvas) return;
+    this.layout.set(cells);
+    for (const c of cells) this.unsaved.set(`${c.layer}:${c.x},${c.y}`, c);
+    this.queueSave();
+  }
+
+  private queueSave() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => void this.save(), 600);
+  }
+
+  /**
+   * A save replaces whole rows. Reading them first keeps what others changed in the same rows,
+   * except in the second or so between our read and our write.
+   */
+  private async save() {
+    if (this.savingTiles || !this.canvas || this.unsaved.size + this.unsavedAreas.size === 0) return;
+    this.savingTiles = true;
+    const saving = new Map(this.unsaved);
+    const savingAreas = new Map(this.unsavedAreas);
+    let retry = 0;
+    try {
+      const repairs = this.takeLines(await readLines(this.api, this.canvas));
+      const changed = [...new Set([...saving.values()].map((c) => `${c.layer}:${c.y}`))].map((r) => {
+        const [layer, y] = r.split(":") as [Layer, string];
+        return this.layout.row(layer, +y);
+      });
+      changed.push(...[...savingAreas].map(([key, rect]) => areaText(key, rect)));
+      // The changed rows go last: they count if a row is in both.
+      const lines = new Map([...repairs, ...changed.map(rowLine)].map((l) => [l.key, l]));
+      await writeLines(this.api, this.canvas, MAP_CANVAS_TITLE, [...lines.values()]);
+      for (const l of changed) this.rows.set(lineId(l)!, l);
+      this.backUp();
+      for (const [k, c] of saving) if (this.unsaved.get(k) === c) this.unsaved.delete(k);
+      for (const [k, r] of savingAreas) if (this.unsavedAreas.get(k) === r) this.unsavedAreas.delete(k);
+    } catch (e) {
+      retry = 5000;
+      this.setStatus(`Saving the map failed, trying again: ${(e as Error).message}`);
+    } finally {
+      this.savingTiles = false;
+    }
+    if (!retry && this.status.startsWith("Saving the map failed")) this.setStatus("");
+    if (this.unsaved.size + this.unsavedAreas.size > 0) this.saveTimer = setTimeout(() => void this.save(), retry || 600);
+  }
+
+  /**
+   * Rooms without any tiles get a random design. One client does it, as with temporary users. It
+   * waits a bit first, as right after loading it doesn't know yet who else is online.
+   */
+  private async furnishRooms() {
+    if (!this.ready || !this.canvas || this.savingTiles || this.unsaved.size > 0 || !this.isLeader()) return;
+    const now = performance.now();
+    const empty = this.store.areas.filter((a) => !a.unsaved && this.layout.isEmpty(a.rect));
+    const key = (a: Area) => `${a.key} ${a.rect.x},${a.rect.y},${a.rect.w},${a.rect.h}`;
+    this.emptyRooms = new Map(empty.map((a) => [key(a), this.emptyRooms.get(key(a)) ?? now]));
+    const due = empty.filter((a) => now - this.emptyRooms.get(key(a))! > 9_000);
+    if (due.length === 0) return;
+    await this.openLayout();
+    this.editTiles(due.filter((a) => this.layout.isEmpty(a.rect)).flatMap((a) => furnish(a.rect)));
+  }
+
+  // ---------------------------------------------------------------- tileset and avatars
+
+  /** Changes the tileset of the whole workspace. null goes back to the default one. */
+  async shareTileset(zip: File | null) {
+    const file = zip && (await this.api.uploadFile(this.stateChannel, zip, zip.name));
+    await this.postState(serialize({ kind: "tileset", file }));
+    for (const old of this.store.ownMessages(this.me, "tileset").slice(1)) {
+      await this.api.deleteMessage(this.stateChannel, old.raw.ts).catch(() => {});
+      this.store.remove(old.raw.ts);
+    }
+  }
+
+  /** Avatar number. People who haven't picked one get one from their user ID. */
+  avatarOf(user: string): number {
+    const picked = this.store.avatars.get(user);
+    if (picked !== undefined) return picked;
+    let hash = 0;
+    for (const c of user) hash = (hash * 31 + c.charCodeAt(0)) % 9973;
+    return hash;
+  }
+
+  async setAvatar(avatar: number) {
+    const text = serialize({ kind: "avatar", avatar });
+    const ts = this.store.ownMessages(this.me, "avatar")[0]?.raw.ts;
+    if (!ts) return void (await this.postState(text));
+    await this.api.updateMessage(this.stateChannel, ts, text);
+    this.store.upsert({ ts, user: this.me, text });
   }
 
 }
+
+/** Which row or area a line of the canvas holds, or null if it isn't a valid one. */
+function lineId(line: string): string | null {
+  const area = parseArea(line);
+  return area ? `AREA ${area.key}` : Layout.rowId(line);
+}
+
+/** Where a line goes in the canvas: areas, then floors, then objects, each from top to bottom. */
+function rowLine(text: string): CanvasLine {
+  const area = parseArea(text);
+  if (area) {
+    // Slack IDs are numbers in base 36. The 1 keeps leading zeros; the result is far above the rows' keys.
+    const key = [...area.key].reduce((n, c) => n * 36n + BigInt(parseInt(c, 36)), 1n).toString(16);
+    return { key, order: "ac" + [...key].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join(""), text };
+  }
+  const floor = text[0] === "F";
+  const y = +text.slice(1, 4);
+  return {
+    key: (floor ? "f" : "0") + y.toString(16).padStart(3, "0"),
+    order: (floor ? "b" : "c") + String.fromCharCode(97 + Math.floor(y / 26)) + String.fromCharCode(97 + (y % 26)),
+    text,
+  };
+}
+
+/** Between the title and the rows. */
+const NOTE_LINES: CanvasLine[] = MAP_CANVAS_NOTE.map((text, i) => ({ key: `e${i}`, order: `ab${String.fromCharCode(97 + i)}`, text }));
 
 /** edgeapi users/info only returns image_original; Slack serves sized copies next to it. */
 function avatarUrl(p?: { image_72?: string; image_48?: string; image_original?: string }): string | undefined {

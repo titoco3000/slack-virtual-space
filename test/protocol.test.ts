@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parse, serialize, type StateMessage } from "../src/state/protocol";
+import { parse, serialize, type WrittenMessage } from "../src/state/protocol";
 
 describe("protocol", () => {
   test("parses positions", () => {
@@ -32,14 +32,18 @@ describe("protocol", () => {
   });
 
   test("round-trips", () => {
-    const msgs: StateMessage[] = [
+    const msgs: WrittenMessage[] = [
       { kind: "map", pos: { x: 0, y: 999 } },
       { kind: "map", pos: { x: 5, y: 6 }, target: { x: 7, y: 8 } },
-      { kind: "area", key: "C0123ABC", rect: { x: 1, y: 2, w: 10, h: 12 } },
-      { kind: "area", key: "C0123ABC", rect: null },
+      { kind: "tmpmap", user: "U0123ABC", pos: { x: 1, y: 2 } },
       { kind: "map", pos: { x: 5, y: 6 }, huddle: { channel: "G0123ABC" } },
       { kind: "map", pos: { x: 5, y: 6 }, target: { x: 1, y: 1 }, huddle: "busy" },
     ];
     for (const m of msgs) expect(parse(serialize(m))).toEqual(m);
   });
+});
+
+test("canvas, tileset and avatar messages", () => {
+  for (const text of ["CANVAS F0000CANVAS aaa9AAaaaaa aaa9BAaaaaa", "AVATAR12", "TILESET F0000000ZIP", "TILESET default"]) expect(serialize(parse(text) as WrittenMessage)).toBe(text);
+  expect(parse("CANVAS F0000CANVAS")).toBeNull();
 });
