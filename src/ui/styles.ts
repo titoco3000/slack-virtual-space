@@ -22,6 +22,8 @@ html.vs-map-open .p-tab_rail__button--active .c-tabs__tab_content { font-weight:
  * menus and modals, which Slack renders in portals at the end of <body>.
  */
 html.vs-map-open .ReactModalPortal > *, html.vs-map-open .c-popover { z-index: 9500 !important; }
+/* Slack's edge for its hidden sidebar is above our panels (z-index 998). Keep the thread panel's and the Slackbot dock's. */
+html.vs-map-open .p-resizer:not([class*="secondary"], [class*="floating"]) { display: none !important; }
 .vs-ghost-icon > * { margin: 0 !important; width: 100% !important; height: 100% !important; background: transparent !important; }
 .vs-rail-floating {
   position: fixed; left: 12px; bottom: 12px; z-index: 10000; width: 56px;
