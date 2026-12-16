@@ -21,6 +21,8 @@ export const MODES = { basic: "Basic", pixelated: "Pixelated", "3d": "3D pixelat
 export type Mode = keyof typeof MODES;
 /** Panning with the keys in edit mode, in screen pixels per millisecond. */
 const PAN_SPEED = 0.7;
+/** How slowly the map glides back to my avatar: the distance left falls to a third in this many milliseconds. */
+const RECENTER_MS = 130;
 const MODE_KEY = "vs-view-mode";
 
 const KEYS: Record<string, [number, number]> = {
@@ -58,6 +60,8 @@ export class MapView {
   private zoom = 1;
   /** Camera offset from own avatar, in tiles (drag to pan). */
   private offset: Point = { x: 0, y: 0 };
+  /** The offset is shrinking to zero. */
+  private recentering = false;
   private held = new Set<string>();
   private drag: Drag | null = null;
   /** Mouse button that started the drag. */
@@ -173,9 +177,9 @@ export class MapView {
     this.sidebar.classList.toggle("vs-tools-open", this.tab !== "people");
   }
 
-  /** Drop any manual pan and follow my avatar again. */
+  /** Glide back to my avatar, dropping any manual pan, and follow it again. */
   recenter() {
-    this.offset = { x: 0, y: 0 };
+    this.recentering = true;
   }
 
   setOpen(open: boolean) {
@@ -269,7 +273,7 @@ export class MapView {
         e.preventDefault();
         e.stopPropagation();
         this.held.add(e.code);
-        if (!this.editing) this.offset = { x: 0, y: 0 };
+        if (!this.editing) this.recenter();
       },
       true,
     );
@@ -308,9 +312,10 @@ export class MapView {
       const p = clampToMap({ x: ((e.clientX - r.left) / r.width) * MAP_SIZE, y: ((e.clientY - r.top) / r.height) * MAP_SIZE });
       if (this.editing) {
         const me = this.app.myMotion?.tile ?? p;
+        this.recentering = false;
         this.offset = { x: p.x - me.x, y: p.y - me.y };
       } else {
-        this.offset = { x: 0, y: 0 };
+        this.recenter();
         this.app.walkTo(p);
       }
     });
@@ -343,6 +348,7 @@ export class MapView {
         return;
       }
     }
+    this.recentering = false;
     this.drag = { kind: "pan", start: { x: e.clientX, y: e.clientY }, offset: { ...this.offset }, moved: false };
   }
 
@@ -412,8 +418,9 @@ export class MapView {
         this.selected = this.editableAt(this.tileAt(e.clientX, e.clientY))?.key ?? null;
         this.panel.render();
       } else {
-        this.offset = { x: 0, y: 0 };
-        this.app.walkTo(this.wallAt(e.clientX, e.clientY) ?? this.tileAt(e.clientX, e.clientY));
+        const goal = this.wallAt(e.clientX, e.clientY) ?? this.tileAt(e.clientX, e.clientY);
+        this.recenter();
+        this.app.walkTo(goal);
       }
     } else if (d.kind === "move-area" || d.kind === "resize-area") {
       const same = d.rect.x === d.area.rect.x && d.rect.y === d.area.rect.y && d.rect.w === d.area.rect.w && d.rect.h === d.area.rect.h;
@@ -474,9 +481,18 @@ export class MapView {
         dy += y;
       }
       if (this.editing) {
+        this.recentering = false;
         const by = (PAN_SPEED * elapsed) / this.scale;
         this.offset = { x: this.offset.x + Math.sign(dx) * by, y: this.offset.y + Math.sign(dy) * by };
       } else if (dx || dy) this.app.step(Math.sign(dx), Math.sign(dy));
+    }
+    if (this.recentering) {
+      const left = Math.exp(-elapsed / RECENTER_MS);
+      this.offset = { x: this.offset.x * left, y: this.offset.y * left };
+      if (Math.hypot(this.offset.x, this.offset.y) * this.scale < 0.5) {
+        this.offset = { x: 0, y: 0 };
+        this.recentering = false;
+      }
     }
     this.canvas.style.cursor = this.cursor();
 
