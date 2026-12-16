@@ -16,6 +16,18 @@ describe("Motion", () => {
     expect(m.moving).toBe(false);
   });
 
+  test("diagonal steps take longer, for the same speed", () => {
+    const m = new Motion({ x: 0, y: 0 });
+    m.walkTo({ x: 2, y: 2 }, 0, Infinity);
+    m.update(176);
+    expect(m.tile).toEqual({ x: 0, y: 0 });
+    m.update(177);
+    expect(m.tile).toEqual({ x: 1, y: 1 });
+    m.step({ x: 9, y: 9 }, 180); // ignored, still walking
+    m.update(354);
+    expect(m.tile).toEqual({ x: 2, y: 2 });
+  });
+
   test("far remote updates jump", () => {
     const m = new Motion({ x: 0, y: 0 });
     m.walkTo({ x: 500, y: 500 }, 0);

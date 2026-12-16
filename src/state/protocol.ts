@@ -1,4 +1,5 @@
 import type { Point, Rect } from "../map/geometry";
+import type { CanvasRef } from "../slack/canvas";
 
 /**
  * Shared state lives in one Slack channel as one-line messages:
@@ -7,13 +8,20 @@ import type { Point, Rect } from "../map/geometry";
  *   MAP<x>,<y>><tx>,<ty>           position + walk target (older clients; read only)
  *   ...@<C|D|G id>                 suffix: in that map huddle
  *   ...@busy                       suffix: in a huddle started outside the map
+ *   TMPMAP:<U id> <x>,<y>          position of a user who hasn't run the map yet
+ *   CANVAS <file> <thread> <doc>   the canvas with the map's tiles (the oldest one counts)
+ *   ... REPLACES <file>            suffix: used instead of that one, which was deleted
+ *   TILESET <file|default>         zip with everyone's tileset (the newest one counts)
+ *   AVATAR<n>                      picture on the pixelated map
+ *
+ * Areas are in the canvas (see areaText in store.ts). Older versions had them here; these are only read:
+ *
  *   AREA:<U|C id> <x>,<y>,<w>,<h>  personal area (U) or channel area (C)
  *   AREA:<C id> deleted            channel area removed
- *   TMPMAP:<U id> <x>,<y>          position of a user who hasn't run the map yet
- *   TMPAREA:<U id> <x>,<y>,5,5     their temporary personal area
+ *   TMPAREA:<U id> <x>,<y>,5,5     area of a user who hasn't run the map yet
  *
- * TMP messages are written by other map users for online people without a MAP: anyone can edit
- * them (newest wins), and the user's own MAP/AREA always replace them.
+ * TMPMAPs are written by other map users for online people without a MAP: anyone can edit them
+ * (newest wins), and the user's own MAP always replaces them.
  * The huddle suffix exists because huddles in DMs are invisible to everyone outside the DM.
  */
 export type HuddleTag = { channel: string } | "busy";
@@ -22,13 +30,22 @@ export type StateMessage =
   | { kind: "map"; pos: Point; target?: Point; huddle?: HuddleTag }
   | { kind: "area"; key: string; rect: Rect | null }
   | { kind: "tmpmap"; user: string; pos: Point }
-  | { kind: "tmparea"; user: string; rect: Rect };
+  | { kind: "tmparea"; user: string; rect: Rect }
+  | { kind: "canvas"; canvas: CanvasRef; replaces?: string }
+  | { kind: "tileset"; file: string | null }
+  | { kind: "avatar"; avatar: number };
+
+/** The ones this version writes. */
+export type WrittenMessage = Exclude<StateMessage, { kind: "area" | "tmparea" }>;
 
 const INT = "(\\d{1,4})";
 const MAP_RE = new RegExp(`^MAP${INT},${INT}(?:>${INT},${INT})?(?:@(busy|[CDG][A-Z0-9]{2,}))?$`);
 const AREA_RE = new RegExp(`^AREA:([UCGW][A-Z0-9]{2,}) (?:${INT},${INT},${INT},${INT}|(deleted))$`);
 const TMPMAP_RE = new RegExp(`^TMPMAP:([UW][A-Z0-9]{2,}) ${INT},${INT}$`);
 const TMPAREA_RE = new RegExp(`^TMPAREA:([UW][A-Z0-9]{2,}) ${INT},${INT},${INT},${INT}$`);
+const CANVAS_RE = /^CANVAS (F[A-Z0-9]{2,}) ([A-Za-z0-9]{11}) ([A-Za-z0-9]{11})(?: REPLACES (F[A-Z0-9]{2,}))?$/;
+const TILESET_RE = /^TILESET (?:(F[A-Z0-9]{2,})|default)$/;
+const AVATAR_RE = /^AVATAR(\d{1,4})$/;
 
 /** Slack escapes &, < and > in message text. */
 const unescape = (t: string) => t.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
@@ -51,10 +68,19 @@ export function parse(text: string): StateMessage | null {
   if (m) return { kind: "tmpmap", user: m[1]!, pos: { x: +m[2]!, y: +m[3]! } };
   m = TMPAREA_RE.exec(t);
   if (m) return { kind: "tmparea", user: m[1]!, rect: { x: +m[2]!, y: +m[3]!, w: +m[4]!, h: +m[5]! } };
+  m = CANVAS_RE.exec(t);
+  if (m) {
+    const canvas = { file: m[1]!, thread: m[2]!, document: m[3]! };
+    return m[4] ? { kind: "canvas", canvas, replaces: m[4] } : { kind: "canvas", canvas };
+  }
+  m = TILESET_RE.exec(t);
+  if (m) return { kind: "tileset", file: m[1] ?? null };
+  m = AVATAR_RE.exec(t);
+  if (m) return { kind: "avatar", avatar: +m[1]! };
   return null;
 }
 
-export function serialize(msg: StateMessage): string {
+export function serialize(msg: WrittenMessage): string {
   switch (msg.kind) {
     case "map": {
       let out = `MAP${msg.pos.x},${msg.pos.y}`;
@@ -62,14 +88,14 @@ export function serialize(msg: StateMessage): string {
       if (msg.huddle) out += `@${msg.huddle === "busy" ? "busy" : msg.huddle.channel}`;
       return out;
     }
-    case "area":
-      return msg.rect
-        ? `AREA:${msg.key} ${msg.rect.x},${msg.rect.y},${msg.rect.w},${msg.rect.h}`
-        : `AREA:${msg.key} deleted`;
     case "tmpmap":
       return `TMPMAP:${msg.user} ${msg.pos.x},${msg.pos.y}`;
-    case "tmparea":
-      return `TMPAREA:${msg.user} ${msg.rect.x},${msg.rect.y},${msg.rect.w},${msg.rect.h}`;
+    case "canvas":
+      return `CANVAS ${msg.canvas.file} ${msg.canvas.thread} ${msg.canvas.document}${msg.replaces ? ` REPLACES ${msg.replaces}` : ""}`;
+    case "tileset":
+      return `TILESET ${msg.file ?? "default"}`;
+    case "avatar":
+      return `AVATAR${msg.avatar}`;
   }
 }
 

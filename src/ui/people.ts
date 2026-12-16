@@ -34,7 +34,7 @@ export class PeoplePanel {
     // Slack's global shortcuts listen on the document; keep typing here.
     this.filter.addEventListener("keydown", (e) => e.stopPropagation());
     this.list.addEventListener("click", (e) => this.onClick(e));
-    this.el.replaceChildren(header, this.filter, this.list);
+    this.el.append(header, this.filter, this.list);
     app.onChange(() => this.render());
     setInterval(() => this.render(), 1000);
   }

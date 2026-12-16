@@ -24,6 +24,8 @@ Times are seconds since the recorder started.
   private channel `temp`, start a huddle in `C0CNEVC1JAJ`, leave it.
 - `2026-12-02T17-26-19`: create a canvas, edit title and body, give the workspace write access,
   share it in a DM; a second user edits it while it's closed, then while it's open. See [canvas.md](canvas.md).
+- `2026-12-16T13-52-06`: create a canvas, add, change and delete lines, give the workspace write access,
+  reload and open it again. Binary responses are only logged by size; requests are complete.
 
 ## Still to record
 

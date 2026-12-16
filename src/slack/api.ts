@@ -109,6 +109,38 @@ export class SlackApi {
     return json as T;
   }
 
+  /** Canvas endpoints: form-encoded, binary protobuf back. Used by canvas.ts. */
+  async canvas(path: string, fields: Record<string, string>): Promise<Uint8Array> {
+    const res = await fetch(`${this.baseUrl}canvas/-/${path}`, {
+      method: "POST",
+      body: new URLSearchParams({ ...fields, token: this.token }),
+      credentials: "include",
+    });
+    if (!res.ok) throw new SlackApiError(`canvas/${path}`, (await res.text()).slice(0, 100) || `http_${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** Uploads a file and shares it in a channel. Returns its ID. */
+  async uploadFile(channel: string, file: Blob, name: string): Promise<string> {
+    const { upload_url, file_id } = await this.call<{ upload_url: string; file_id: string }>("files.getUploadURLExternal", {
+      filename: name,
+      length: file.size,
+    });
+    // slice() drops the file's type: with one, such as application/zip, the browser asks the server
+    // for permission first (CORS) and the upload fails.
+    const res = await fetch(upload_url, { method: "POST", body: file.slice() });
+    if (!res.ok) throw new SlackApiError("file upload", `http_${res.status}`);
+    await this.call("files.completeUploadExternal", { files: JSON.stringify([{ id: file_id, title: name }]), channel_id: channel });
+    return file_id;
+  }
+
+  async downloadFile(id: string): Promise<Blob> {
+    const { file } = await this.call<{ file: { url_private: string } }>("files.info", { file: id });
+    const res = await fetch(file.url_private, { credentials: "include" });
+    if (!res.ok) throw new SlackApiError("file download", `http_${res.status}`);
+    return res.blob();
+  }
+
   authTest() {
     return this.call<{ user_id: string; team_id: string; url: string }>("auth.test");
   }

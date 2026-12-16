@@ -3,7 +3,7 @@ import type { SlackChannel } from "../slack/api";
 import { escapeHtml } from "./huddle-bar";
 import type { MapView } from "./view";
 
-/** Side panel shown in edit mode: hints, channel picker, selected area actions. */
+/** Top of the sidebar in edit mode: hints, channel picker, selected area actions. */
 export class EditPanel {
   readonly el = document.createElement("div");
   private results: SlackChannel[] = [];
@@ -58,7 +58,7 @@ export class EditPanel {
     } else if (action === "delete" && this.view.selected) {
       const key = this.view.selected;
       this.view.selected = null;
-      void this.app.saveChannelArea(key, null).catch((err: Error) => this.view.flash(err.message));
+      void this.app.saveArea(key, null).catch((err: Error) => this.view.flash(err.message));
       this.render();
     } else if (action === "done") {
       this.view.setEditing(false);
@@ -90,6 +90,7 @@ export class EditPanel {
            <div class="vs-row" style="margin-bottom:8px"><button class="vs-btn vs-danger" data-action="delete">Delete area</button></div>`
         : "";
     this.el.innerHTML = `
+      <h3>Edit map</h3>
       ${selected}
       <p>Drag your area to move it. Click a channel area to edit it.</p>
       <div class="vs-row">

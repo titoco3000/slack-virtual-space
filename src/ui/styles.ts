@@ -32,11 +32,11 @@ html.vs-map-open .ReactModalPortal > *, html.vs-map-open .c-popover { z-index: 9
   position: fixed; z-index: 500; overflow: hidden; display: none;
   background: var(--vs-floor);
   font: 14px/1.4 Lato, "Helvetica Neue", sans-serif; color: var(--vs-text);
-  --vs-floor: #f5f2ea; --vs-grid: #e6e0d2; --vs-text: #1d1c1d; --vs-panel: #fff;
+  --vs-floor: #f5f2ea; --vs-grid: #e6e0d2; --vs-blocked: #cfc8b8; --vs-text: #1d1c1d; --vs-panel: #fff;
   --vs-border: rgba(29,28,29,.13); --vs-muted: #616061; --vs-accent: #1264a3;
 }
 .vs-view.vs-dark {
-  --vs-floor: #1f2124; --vs-grid: #2b2e33; --vs-text: #d1d2d3; --vs-panel: #222529;
+  --vs-floor: #1f2124; --vs-grid: #2b2e33; --vs-blocked: #3d4149; --vs-text: #d1d2d3; --vs-panel: #222529;
   --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
 }
 .vs-view.vs-open { display: block; }
@@ -50,11 +50,11 @@ html.vs-resizing, html.vs-resizing * { cursor: col-resize !important; user-selec
   position: fixed; z-index: 500; overflow: hidden; display: none; flex-direction: column;
   background: var(--vs-panel); color: var(--vs-text); box-sizing: border-box;
   font: 15px/1.4 Lato, "Helvetica Neue", sans-serif;
-  --vs-panel: #fff; --vs-text: #1d1c1d; --vs-border: rgba(29,28,29,.13); --vs-muted: #616061;
+  --vs-panel: #fff; --vs-text: #1d1c1d; --vs-border: rgba(29,28,29,.13); --vs-muted: #616061; --vs-accent: #1264a3;
   --vs-hover: rgba(29,28,29,.06);
 }
 .vs-people.vs-dark {
-  --vs-panel: #1a1d21; --vs-text: #d1d2d3; --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad;
+  --vs-panel: #1a1d21; --vs-text: #d1d2d3; --vs-border: rgba(232,232,232,.13); --vs-muted: #ababad; --vs-accent: #1d9bd1;
   --vs-hover: rgba(232,232,232,.06);
 }
 .vs-people.vs-open { display: flex; }
@@ -132,6 +132,21 @@ html.vs-resizing, html.vs-resizing * { cursor: col-resize !important; user-selec
 }
 .vs-btn:hover { border-color: var(--vs-accent); }
 .vs-btn.vs-on { background: var(--vs-accent); color: #fff; border-color: var(--vs-accent); }
+.vs-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; display: none; flex-direction: column; min-width: 180px; z-index: 1;
+  padding: 6px; background: var(--vs-panel); border: 1px solid var(--vs-border); border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0,0,0,.12);
+}
+.vs-menu.vs-open { display: flex; }
+.vs-menu button {
+  padding: 7px 10px; border: 0; border-radius: 5px; background: none; color: var(--vs-text); font: inherit;
+  text-align: left; cursor: pointer;
+}
+.vs-menu .vs-modes { display: none; flex-direction: column; }
+.vs-menu .vs-modes.vs-open { display: flex; }
+.vs-menu .vs-modes button { padding-left: 34px; position: relative; }
+.vs-menu .vs-modes .vs-on::before { content: "✓"; position: absolute; left: 14px; }
+.vs-menu button:hover, .vs-menu button:focus-visible { background: var(--vs-accent); color: #fff; outline: none; }
 .vs-btn.vs-danger { color: #e01e5a; }
 .vs-status {
   position: absolute; top: 12px; left: 12px; background: var(--vs-panel); border: 1px solid var(--vs-border);
@@ -139,21 +154,34 @@ html.vs-resizing, html.vs-resizing * { cursor: col-resize !important; user-selec
 }
 .vs-status:empty { display: none; }
 
-.vs-editbar {
-  position: absolute; top: 52px; right: 12px; width: 260px; display: none;
-  background: var(--vs-panel); border: 1px solid var(--vs-border); border-radius: 8px; padding: 10px;
-  box-shadow: 0 4px 12px rgba(0,0,0,.12);
-}
-.vs-editbar.vs-open { display: block; }
+/* Edit tools, in the sidebar in place of the people list. */
+.vs-tools { display: none; flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; }
+.vs-people.vs-tools-open > * { display: none; }
+.vs-people.vs-tools-open > .vs-tools { display: block; }
+.vs-tools h3 { margin: 0 0 10px; font-size: 18px; font-weight: 900; }
+.vs-editbar, .vs-palette { display: none; }
+.vs-editbar.vs-open, .vs-palette.vs-open { display: block; }
+.vs-editbar { margin-bottom: 14px; }
 .vs-editbar p { margin: 0 0 8px; color: var(--vs-muted); font-size: 13px; }
-.vs-editbar input {
-  width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; font: inherit;
+.vs-people .vs-editbar input {
+  width: 100%; margin: 0; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; font: inherit;
   border: 1px solid var(--vs-border); background: transparent; color: inherit; margin-bottom: 6px;
 }
-.vs-editbar ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+.vs-people .vs-editbar ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
 .vs-editbar li { padding: 4px 6px; border-radius: 4px; cursor: pointer; }
 .vs-editbar li:hover { background: var(--vs-accent); color: #fff; }
 .vs-editbar .vs-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.vs-palette .vs-close { float: right; padding: 2px 8px; font-weight: 400; }
+.vs-palette p { margin: 0 0 6px; color: var(--vs-muted); font-size: 13px; }
+.vs-palette .vs-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.vs-swatches { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.vs-swatch {
+  width: 46px; height: 46px; padding: 0; display: grid; place-items: center; cursor: pointer;
+  background: transparent; border: 1px solid var(--vs-border); border-radius: 6px;
+}
+.vs-swatch canvas { image-rendering: pixelated; }
+.vs-swatch:hover { border-color: var(--vs-accent); }
+.vs-swatch.vs-on { border-color: var(--vs-accent); box-shadow: 0 0 0 2px var(--vs-accent); }
 
 .vs-view canvas.vs-minimap {
   position: absolute; right: 12px; bottom: 12px; width: 160px; height: 160px;

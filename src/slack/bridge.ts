@@ -7,7 +7,10 @@ export type MainToContent =
   | { source: typeof FROM_MAIN; type: "ws-open" }
   | { source: typeof FROM_MAIN; type: "ws-event"; event: SlackEvent };
 
-export type ContentToMain = { source: typeof FROM_CONTENT; type: "presence-ids"; ids: string[] };
+export type ContentToMain =
+  | { source: typeof FROM_CONTENT; type: "presence-ids"; ids: string[] }
+  /** Ask for the realtime events of a canvas. */
+  | { source: typeof FROM_CONTENT; type: "watch-file"; file: string };
 
 /** Loose shape of a realtime event; narrowed where used. */
 export interface SlackEvent {
@@ -29,4 +32,5 @@ export const FORWARDED_EVENTS = new Set([
   "huddle_invite_cancel",
   "room_update",
   "ended_huddle_update",
+  "document_update",
 ]);

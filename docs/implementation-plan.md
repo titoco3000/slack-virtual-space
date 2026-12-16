@@ -99,11 +99,11 @@ Channel areas use their real channel. Nothing else is created.
 | `MAP<x>,<y>><tx>,<ty>` | Position + walk target (older clients; read only) | same message | same |
 | `...@<D/G/C id>` | Suffix: in this map huddle | same message | updated on join/leave |
 | `...@busy` | Suffix: in a huddle started outside the map | same message | same |
-| `AREA:<U id> <x>,<y>,5,5` | User's personal area | that user | `chat.update` |
-| `AREA:<C id> <x>,<y>,<w>,<h>` | Channel area | whoever last edited it | new message; newest `ts` per key wins |
 | `TMPMAP:<U id> <x>,<y>` | Position of an online member who never opened the map | any map user | new message; newest wins |
-| `TMPAREA:<U id> <x>,<y>,5,5` | Their temporary personal area | any map user | new message; newest wins |
 | `ITEM:<uuid> ...` (future) | Map item | last editor | same as channel areas |
+
+Areas were messages too (`AREA:`, `TMPAREA:`) until v0.1.1. Now they are in the canvas with the
+tiles, see [canvas.md](canvas.md#how-the-map-uses-it).
 
 The huddle suffix is needed because a huddle in a DM is invisible to everyone outside that DM.
 

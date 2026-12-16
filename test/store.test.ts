@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { rectsOverlap } from "../src/map/geometry";
-import { compareTs, Store } from "../src/state/store";
+import { rectsOverlap, type Rect } from "../src/map/geometry";
+import { areaText, compareTs, parseArea, Store } from "../src/state/store";
 
 const msg = (ts: string, user: string, text: string) => ({ ts, user, text });
 
@@ -61,12 +61,6 @@ describe("Store", () => {
     expect(s.positions.get("UA1")?.huddle).toEqual({ channel: "D0AB" });
   });
 
-  test("superseded own area messages", () => {
-    const s = new Store();
-    s.load([msg("1.1", "UA1", "AREA:C0AAA 1,1,5,5"), msg("1.2", "UA1", "AREA:C0AAA 9,9,5,5")]);
-    expect(s.supersededAreaTs("UA1", "C0AAA")).toEqual(["1.1"]);
-  });
-
   test("temporary position and area: anyone writes, newest wins, owner's own replace them", () => {
     const s = new Store();
     s.load([
@@ -98,11 +92,10 @@ describe("Store", () => {
       msg("1.5", "UA1", "MAP502,502>990,990"),
     ]);
     const a = (k: string) => s.areas.find((x) => x.key === k);
-    expect(a("UA1")).toMatchObject({ rect: { x: 95, y: 95, w: 5, h: 5 }, moved: true }); // 100,100 is taken
+    expect(a("UA1")).toMatchObject({ rect: { x: 95, y: 95, w: 5, h: 5 }, unsaved: true }); // 100,100 is taken
     expect(a("UC1")?.rect).toEqual({ x: 100, y: 100, w: 5, h: 5 }); // current areas win the spot
     expect(a("UA1")!.rect).not.toEqual(a("UC1")!.rect);
-    expect(a("UB1")?.moved).toBe(true);
-    expect(a("UE1")).toMatchObject({ temp: true, moved: true, rect: { x: 180, y: 20 } });
+    expect(a("UE1")).toMatchObject({ temp: true, unsaved: true, rect: { x: 180, y: 20 } });
     for (const x of s.areas) for (const y of s.areas) if (x !== y) expect(rectsOverlap(x.rect, y.rect)).toBe(false);
     expect(s.positions.get("UA1")).toMatchObject({ pos: { x: 100, y: 100 }, target: { x: 198, y: 198 }, moved: true });
 
@@ -110,6 +103,62 @@ describe("Store", () => {
     const shown = a("UB1")!.rect;
     s.upsert(msg("2.1", "UB1", `AREA:UB1 ${shown.x},${shown.y},5,5`));
     expect(a("UB1")).toMatchObject({ rect: shown });
-    expect(a("UB1")?.moved).toBeUndefined();
+  });
+});
+
+test("the newest tileset counts for everyone, whoever posted it", () => {
+  const s = new Store();
+  s.load([msg("2.1", "UB1", "TILESET FNEW"), msg("1.1", "UA1", "TILESET FOLD")]);
+  expect(s.tileset).toBe("FNEW");
+  s.upsert(msg("3.1", "UA1", "TILESET default"));
+  expect(s.tileset).toBeNull();
+});
+
+test("a canvas is replaced only by one that names it", () => {
+  const s = new Store();
+  const [a, b, c] = ["F00A", "F00B", "F00C"].map((f) => `CANVAS ${f} aaa9AAaaaaa aaa9BAaaaaa`);
+  s.load([msg("3.1", "UC1", `${c} REPLACES F00A`), msg("1.1", "UA1", a!), msg("2.1", "UB1", b!)]);
+  expect([s.canvas?.file, s.canvasAuthor]).toEqual(["F00C", "UC1"]);
+  s.upsert(msg("4.1", "UB1", `${b} REPLACES F00A`)); // too late
+  expect(s.canvas?.file).toBe("F00C");
+});
+
+describe("areas in the canvas", () => {
+  test("lines survive being written and read; broken ones don't count", () => {
+    const rect = { x: 91, y: 104, w: 14, h: 10 };
+    expect(parseArea(areaText("C0AAA", rect))).toEqual({ key: "C0AAA", rect });
+    expect(parseArea(areaText("C0AAA", null))).toEqual({ key: "C0AAA", rect: null });
+    for (const t of ["AREA C0AAA", "AREA C0AAA 1 2 3", "AREA UA1 1 1 9 9", "AREA C0AAA 198 1 5 5", "AREA:C0AAA 1,1,5,5"]) expect(parseArea(t)).toBeNull();
+  });
+
+  test("they win over old messages, also when deleted", () => {
+    const s = new Store();
+    s.load([msg("1.1", "UA1", "AREA:UA1 0,0,5,5"), msg("1.2", "UA1", "AREA:C0AAA 20,20,10,10"), msg("1.3", "UB1", "AREA:UB1 50,50,5,5"), msg("1.4", "UA1", "MAP1,1")]);
+    s.setAreas(new Map([["UA1", { x: 30, y: 30, w: 5, h: 5 }], ["C0AAA", null]]));
+    expect(s.areas).toEqual([
+      { key: "UA1", kind: "user", rect: { x: 30, y: 30, w: 5, h: 5 } },
+      { key: "UB1", kind: "user", rect: { x: 50, y: 50, w: 5, h: 5 }, unsaved: true, temp: true }, // no MAP yet
+    ]);
+  });
+
+  test("overlapping ones are shifted the same way for everyone", () => {
+    const list: [string, Rect][] = [["UB1", { x: 12, y: 10, w: 5, h: 5 }], ["UA1", { x: 10, y: 10, w: 5, h: 5 }]];
+    const [a, b] = [list, [...list].reverse()].map((l) => {
+      const s = new Store();
+      s.setAreas(new Map(l));
+      return s.areas;
+    });
+    expect(a).toEqual(b!);
+    expect(a![0]!.rect.x).toBe(10);
+    expect(a![1]!.unsaved).toBe(true);
+    expect(rectsOverlap(a![0]!.rect, a![1]!.rect)).toBe(false);
+  });
+
+  test("people who never ran the map go along with their area", () => {
+    const s = new Store();
+    s.load([msg("1.1", "UA1", "TMPMAP:UB1 12,12"), msg("1.2", "UA1", "MAP12,12")]);
+    s.setAreas(new Map([["UA1", { x: 60, y: 60, w: 5, h: 5 }], ["UB1", { x: 40, y: 40, w: 5, h: 5 }]]));
+    expect(s.positions.get("UB1")?.pos).toEqual({ x: 42, y: 42 });
+    expect(s.positions.get("UA1")?.pos).toEqual({ x: 12, y: 12 });
   });
 });
