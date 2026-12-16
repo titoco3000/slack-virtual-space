@@ -1,10 +1,11 @@
-import type { Point, Rect } from "../map/geometry";
+import type { Facing, Point, Rect } from "../map/geometry";
 import type { CanvasRef } from "../slack/canvas";
 
 /**
  * Shared state lives in one Slack channel as one-line messages:
  *
  *   MAP<x>,<y>                     position
+ *   MAP<x>,<y><N|S|E|W>            position + where the avatar looks
  *   MAP<x>,<y>><tx>,<ty>           position + walk target (older clients; read only)
  *   ...@<C|D|G id>                 suffix: in that map huddle
  *   ...@busy                       suffix: in a huddle started outside the map
@@ -27,7 +28,7 @@ import type { CanvasRef } from "../slack/canvas";
 export type HuddleTag = { channel: string } | "busy";
 
 export type StateMessage =
-  | { kind: "map"; pos: Point; target?: Point; huddle?: HuddleTag }
+  | { kind: "map"; pos: Point; facing?: Facing; target?: Point; huddle?: HuddleTag }
   | { kind: "area"; key: string; rect: Rect | null }
   | { kind: "tmpmap"; user: string; pos: Point }
   | { kind: "tmparea"; user: string; rect: Rect }
@@ -39,7 +40,7 @@ export type StateMessage =
 export type WrittenMessage = Exclude<StateMessage, { kind: "area" | "tmparea" }>;
 
 const INT = "(\\d{1,4})";
-const MAP_RE = new RegExp(`^MAP${INT},${INT}(?:>${INT},${INT})?(?:@(busy|[CDG][A-Z0-9]{2,}))?$`);
+const MAP_RE = new RegExp(`^MAP${INT},${INT}([NSEW])?(?:>${INT},${INT})?(?:@(busy|[CDG][A-Z0-9]{2,}))?$`);
 const AREA_RE = new RegExp(`^AREA:([UCGW][A-Z0-9]{2,}) (?:${INT},${INT},${INT},${INT}|(deleted))$`);
 const TMPMAP_RE = new RegExp(`^TMPMAP:([UW][A-Z0-9]{2,}) ${INT},${INT}$`);
 const TMPAREA_RE = new RegExp(`^TMPAREA:([UW][A-Z0-9]{2,}) ${INT},${INT},${INT},${INT}$`);
@@ -55,8 +56,9 @@ export function parse(text: string): StateMessage | null {
   let m = MAP_RE.exec(t);
   if (m) {
     const msg: StateMessage = { kind: "map", pos: { x: +m[1]!, y: +m[2]! } };
-    if (m[3] !== undefined) msg.target = { x: +m[3], y: +m[4]! };
-    if (m[5]) msg.huddle = m[5] === "busy" ? "busy" : { channel: m[5] };
+    if (m[3]) msg.facing = m[3] as Facing;
+    if (m[4] !== undefined) msg.target = { x: +m[4], y: +m[5]! };
+    if (m[6]) msg.huddle = m[6] === "busy" ? "busy" : { channel: m[6] };
     return msg;
   }
   m = AREA_RE.exec(t);
@@ -83,7 +85,7 @@ export function parse(text: string): StateMessage | null {
 export function serialize(msg: WrittenMessage): string {
   switch (msg.kind) {
     case "map": {
-      let out = `MAP${msg.pos.x},${msg.pos.y}`;
+      let out = `MAP${msg.pos.x},${msg.pos.y}${msg.facing ?? ""}`;
       if (msg.target) out += `>${msg.target.x},${msg.target.y}`;
       if (msg.huddle) out += `@${msg.huddle === "busy" ? "busy" : msg.huddle.channel}`;
       return out;

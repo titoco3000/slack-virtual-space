@@ -12,6 +12,18 @@ export interface Rect {
   h: number;
 }
 
+/** Where an avatar looks. North is up. */
+export type Facing = "N" | "S" | "E" | "W";
+/** One tile in each direction. */
+export const AHEAD: Record<Facing, Point> = { N: { x: 0, y: -1 }, S: { x: 0, y: 1 }, E: { x: 1, y: 0 }, W: { x: -1, y: 0 } };
+
+/** Where to look when going that way. On a diagonal, keeps looking along either of its sides. */
+export function faceAlong(facing: Facing, dx: number, dy: number): Facing {
+  const { x, y } = AHEAD[facing];
+  if (x * dx + y * dy > 0 || (!dx && !dy)) return facing;
+  return dx ? (dx > 0 ? "E" : "W") : dy > 0 ? "S" : "N";
+}
+
 export const chebyshev = (a: Point, b: Point) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 
 export const samePoint = (a: Point, b: Point) => a.x === b.x && a.y === b.y;

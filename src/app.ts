@@ -144,7 +144,7 @@ export class App {
     this.setStatus("Loading map…");
     const history = await this.api.history(this.stateChannel);
     this.store.load(history.map(toRaw).filter((m): m is RawMessage => m !== null));
-    for (const p of this.store.positions.values()) this.motions.set(p.user, new Motion(p.target ?? p.pos));
+    for (const p of this.store.positions.values()) this.motions.set(p.user, new Motion(p.target ?? p.pos, p.facing));
 
     await this.loadMembers().catch((e) => console.warn("[virtual-space] users.list failed", e));
     this.showAreas(); // from this browser's copy, in case the canvas can't be read
@@ -185,7 +185,7 @@ export class App {
 
     const known = this.store.positions.get(this.me);
     const start = known ? (known.target ?? known.pos) : areaCenter(area?.rect);
-    this.motions.set(this.me, new Motion(start));
+    this.motions.set(this.me, new Motion(start, known?.facing));
     if (!known || known.temp || known.moved) await this.syncNow({ kind: "map", pos: start });
   }
 
@@ -266,8 +266,11 @@ export class App {
     for (const p of this.store.positions.values()) {
       if (p.user === this.me) continue;
       const motion = this.motions.get(p.user);
-      if (!motion) this.motions.set(p.user, new Motion(p.target ?? p.pos));
-      else motion.walkTo(p.target ?? p.pos, now, undefined, this.layout.blocked);
+      if (!motion) this.motions.set(p.user, new Motion(p.target ?? p.pos, p.facing));
+      else {
+        motion.walkTo(p.target ?? p.pos, now, undefined, this.layout.blocked);
+        motion.faceOnArrival(p.facing);
+      }
     }
     if (this.store.canvas && this.store.canvas.file !== this.canvas?.file) {
       void this.openLayout().catch((e) => console.warn("[virtual-space] opening the map's canvas", e));
@@ -533,7 +536,7 @@ export class App {
     this.keyboardWalking = false;
     m.walkTo(goal, performance.now(), Infinity, this.layout.blocked);
     // Others see a jump to the destination and animate the walk themselves.
-    this.queueSync({ kind: "map", pos: m.destination });
+    this.queueSync({ kind: "map", pos: m.destination, facing: m.finalFacing });
   }
 
   step(dx: number, dy: number) {
@@ -547,6 +550,14 @@ export class App {
       this.keyboardWalking = true;
       return;
     }
+    const { facing } = m;
+    const wait = m.turn(dx, dy, now);
+    if (m.facing !== facing) {
+      // Sent to others like a step.
+      this.keyboardWalking = true;
+      this.lastStepAt = now;
+    }
+    if (wait) return;
     const next = this.freeStep(m.tile, dx, dy);
     if (!next) return;
     m.step(next, now);
@@ -611,10 +622,10 @@ export class App {
       const idle = !me.moving && now - this.lastStepAt > 300;
       if (idle) {
         this.keyboardWalking = false;
-        this.queueSync({ kind: "map", pos: me.tile });
+        this.queueSync({ kind: "map", pos: me.tile, facing: me.facing });
       } else if (now - this.lastSyncAt > KEY_SYNC_INTERVAL_MS && !this.syncing) {
         this.lastSyncAt = now;
-        this.queueSync({ kind: "map", pos: me.tile });
+        this.queueSync({ kind: "map", pos: me.tile, facing: me.facing });
       }
     }
 
@@ -623,7 +634,7 @@ export class App {
 
     // Announce huddle changes (joined, left, busy in a normal Slack huddle).
     if (me && !this.syncing && tagKey(this.myTag()) !== this.sentTag) {
-      this.queueSync({ kind: "map", pos: me.destination });
+      this.queueSync({ kind: "map", pos: me.destination, facing: me.finalFacing });
     }
 
     this.runRules(now);

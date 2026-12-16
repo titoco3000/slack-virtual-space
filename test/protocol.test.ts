@@ -16,6 +16,15 @@ describe("protocol", () => {
     expect(parse("MAP1,2&gt;3,4@busy")).toEqual({ kind: "map", pos: { x: 1, y: 2 }, target: { x: 3, y: 4 }, huddle: "busy" });
   });
 
+  test("tells where the avatar looks", () => {
+    expect(serialize({ kind: "map", pos: { x: 5, y: 6 }, facing: "E" })).toBe("MAP5,6E");
+    for (const facing of ["N", "S", "E", "W"] as const) {
+      const msg: WrittenMessage = { kind: "map", pos: { x: 5, y: 6 }, facing, huddle: { channel: "D07SLR76NF8" } };
+      expect(parse(serialize(msg))).toEqual(msg);
+    }
+    expect(parse("MAP5,6X")).toBeNull();
+  });
+
   test("parses areas", () => {
     expect(parse("AREA:U073UCS51V5 10,20,5,5")).toEqual({
       kind: "area",

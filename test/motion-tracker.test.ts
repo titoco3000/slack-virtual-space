@@ -40,6 +40,36 @@ describe("Motion", () => {
     m.step({ x: 2, y: 0 }, 10);
     expect(m.path).toEqual([{ x: 1, y: 0 }]);
   });
+
+  test("a key press turns first, and steps only if held", () => {
+    const m = new Motion({ x: 0, y: 0 });
+    expect(m.turn(0, 1, 1000)).toBe(false); // already looks south
+    expect(m.turn(1, 0, 1000)).toBe(true);
+    expect(m.facing).toBe("E");
+    expect(m.tile).toEqual({ x: 0, y: 0 });
+    expect(m.turn(1, 0, 1100)).toBe(true);
+    expect(m.turn(1, 0, 1120)).toBe(false);
+    // Changing direction in the middle of a walk doesn't pause.
+    m.step({ x: 1, y: 0 }, 1120);
+    m.update(1250);
+    expect(m.turn(0, -1, 1250)).toBe(false);
+    expect(m.facing).toBe("N");
+    // Diagonals keep looking along one of their sides.
+    expect(m.turn(1, -1, 1250)).toBe(false);
+    expect(m.facing).toBe("N");
+  });
+
+  test("looks where it walks, then where it was told to on arrival", () => {
+    const m = new Motion({ x: 0, y: 0 }, "N");
+    m.walkTo({ x: 2, y: 0 }, 0);
+    m.faceOnArrival("W");
+    expect(m.facing).toBe("E");
+    expect(m.finalFacing).toBe("E");
+    m.update(1000);
+    expect(m.facing).toBe("W");
+    m.faceOnArrival(undefined); // someone on an older version
+    expect(m.facing).toBe("W");
+  });
 });
 
 describe("HuddleTracker", () => {

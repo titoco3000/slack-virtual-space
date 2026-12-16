@@ -17,6 +17,9 @@ const SIDE_LIGHT = 0.8;
 /** In 2D: how thick walls look from above, in pixels. */
 const WALL_TOP = 8;
 
+/** Rows of an avatar sheet: down, left, right, up. */
+const ROWS = "SWEN";
+
 export interface Person {
   motion: Motion;
   avatar: number;
@@ -163,8 +166,6 @@ export class PixelRenderer {
   private ground = new GroundPicture();
   /** Dark silhouettes of furniture, its shadows in 2D. */
   private silhouettes = new WeakMap<ImageBitmap, HTMLCanvasElement>();
-  /** Row of the avatar sheet each person faces: down, left, right, up. */
-  private facing = new WeakMap<Motion, number>();
 
   private updateGround(layout: Layout, set: Tileset) {
     const rows = this.ground.update(layout, set);
@@ -373,11 +374,6 @@ export class PixelRenderer {
     const { motion } = p;
     const at = motion.draw(now);
     const next = motion.path[0];
-    if (next) {
-      const dx = next.x - motion.tile.x;
-      const dy = next.y - motion.tile.y;
-      this.facing.set(motion, dx < 0 ? 1 : dx > 0 ? 2 : dy < 0 ? 3 : 0);
-    }
     // Climb onto and off seats little by little, along the step.
     const seat = (q: { x: number; y: number }) => (layout.objectAt(q)?.tile.seat ?? 0) / COS;
     const from = seat(motion.tile);
@@ -393,7 +389,7 @@ export class PixelRenderer {
       height: from + (to - from) * done,
       front: (front + 1) * T - 0.1,
       frame: next ? Math.floor((now / 1000) * STEPS_PER_SECOND) % 4 : 0,
-      row: this.facing.get(motion) ?? 0,
+      row: ROWS.indexOf(motion.facing),
     };
   }
 }

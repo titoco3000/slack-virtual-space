@@ -96,6 +96,7 @@ Channel areas use their real channel. Nothing else is created.
 | Message | Meaning | Owner | Update rule |
 |---------|---------|-------|-------------|
 | `MAP<x>,<y>` | Position | each user, exactly one | `chat.update` the same message |
+| `MAP<x>,<y><N/S/E/W>` | Position + where the avatar looks (versions up to 0.1.2 ignore these) | same message | same |
 | `MAP<x>,<y>><tx>,<ty>` | Position + walk target (older clients; read only) | same message | same |
 | `...@<D/G/C id>` | Suffix: in this map huddle | same message | updated on join/leave |
 | `...@busy` | Suffix: in a huddle started outside the map | same message | same |
@@ -131,7 +132,7 @@ client's limit is unknown). Movement sends:
 - On click-to-walk: one update with the destination only (`MAP tx,ty`), as if teleported. Other
   clients walk the avatar there from where they last saw it, so no updates are needed while
   walking.
-- On keyboard walk: an update at most every 1.5 s while moving, and one on stop.
+- On keyboard walk, or turning in place: an update at most every 1.5 s, and one on stop.
 - Other clients interpolate between received positions.
 
 ## 4. Map view and sidebar (R1, R2)

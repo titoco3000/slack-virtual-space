@@ -1,5 +1,5 @@
 import { CHANNEL_AREA_MAX, CHANNEL_AREA_MIN, LEGACY_MAP_SIZE, PERSONAL_AREA_SIZE } from "../shared/constants";
-import { fitPoint, fitRect, nearestFreeRect, rectContains, rectInMap, rectsOverlap, type Point, type Rect } from "../map/geometry";
+import { fitPoint, fitRect, nearestFreeRect, rectContains, rectInMap, rectsOverlap, type Facing, type Point, type Rect } from "../map/geometry";
 import type { CanvasRef } from "../slack/canvas";
 import { isUserKey, parse, type HuddleTag, type StateMessage } from "./protocol";
 
@@ -14,6 +14,7 @@ export interface Position {
   user: string;
   ts: string;
   pos: Point;
+  facing?: Facing;
   target?: Point;
   huddle?: HuddleTag;
   /** From a TMPMAP: the user hasn't run the map yet. */
@@ -243,7 +244,7 @@ export class Store {
       if (msg.kind !== "map") continue;
       const prev = positions.get(raw.user);
       if (prev && compareTs(prev.ts, raw.ts) > 0) continue;
-      positions.set(raw.user, { user: raw.user, ts: raw.ts, huddle: msg.huddle, ...fitPosition(msg.pos, msg.target) });
+      positions.set(raw.user, { user: raw.user, ts: raw.ts, huddle: msg.huddle, facing: msg.facing, ...fitPosition(msg.pos, msg.target) });
     }
     // Temporary positions, newest wins, only for users with no MAP of their own.
     for (const { raw, msg } of all) {
