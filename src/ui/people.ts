@@ -4,7 +4,7 @@ import { escapeHtml } from "./huddle-bar";
 import { isDarkTheme } from "./view";
 
 /**
- * The map's sidebar: people on the map, like Slack's Activity or DMs list.
+ * People tab of the map's sidebar: people on the map, like Slack's Activity or DMs list.
  *
  * - In meetings: one group per meeting (where it is, how many), its people under it.
  * - Online, then Offline, by name; me first.
@@ -26,15 +26,12 @@ export class PeoplePanel {
     readonly el: HTMLElement,
     private readonly onPick: (user: string) => void,
   ) {
-    const header = document.createElement("div");
-    header.className = "vs-people-header";
-    header.textContent = "Map";
     this.filter.placeholder = "Find someone";
     this.filter.addEventListener("input", () => this.render());
     // Slack's global shortcuts listen on the document; keep typing here.
     this.filter.addEventListener("keydown", (e) => e.stopPropagation());
     this.list.addEventListener("click", (e) => this.onClick(e));
-    this.el.append(header, this.filter, this.list);
+    this.el.append(this.filter, this.list);
     app.onChange(() => this.render());
     setInterval(() => this.render(), 1000);
   }

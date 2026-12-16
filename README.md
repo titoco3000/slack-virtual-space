@@ -9,11 +9,13 @@ it; the extension writes positions there. It also creates a [canvas](docs/canvas
 with the map itself: areas, floors, walls and furniture. No other channels are created: proximity and
 personal-area huddles happen in DMs.
 
-The **Edit** button opens a menu:
-- **Edit map**: move areas and paint floors, walls and furniture. Anyone can paint anywhere.
-- **Change tileset**: use another [tileset](docs/tileset.md), for the whole workspace.
-- **Change avatar**: pick your avatar.
-- **Change view mode**: basic, pixelated or 3D pixelated, only for you.
+Everything about the map is in its sidebar: zoom buttons, and these tabs.
+- **People**: who is on the map and in which meeting.
+- **Edit**: move areas and paint floors, walls and furniture. Anyone can paint anywhere. Drag to move the
+  map; while painting, hold Space or use the middle mouse button. The arrow keys and WASD move it too.
+- **Avatar**: pick your avatar.
+- **View**: basic, pixelated or 3D pixelated, only for you. Also the [tileset](docs/tileset.md), which
+  changes for the whole workspace.
 
 ## Install
 

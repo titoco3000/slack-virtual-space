@@ -6,18 +6,21 @@ import { clampToMap, inMap, type Point, type Rect } from "../map/geometry";
 import { CHANNEL_AREA_MIN, MAP_SIZE } from "../shared/constants";
 import type { Area } from "../state/store";
 import { objects, walls, type Cell } from "../map/layout";
-import { EditPanel } from "./editor";
+import { EditPanel, usesTiles, type Tool } from "./editor";
 import { flatCamera, SIN, T, TiltedCamera, type Camera } from "./camera";
+import { MapBar, type Tab } from "./map-bar";
 import { PixelRenderer, WALL_HEIGHT } from "./pixels";
-import { LookPanel, Palette, type LookTab } from "./tile-panels";
+import { LookPanel, Palette } from "./tile-panels";
 import { loadDefault, openTileset } from "./tileset";
 
 const TILE = 24;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
 /** How each user sees the map. */
-const MODES = { basic: "Basic", pixelated: "Pixelated", "3d": "3D pixelated" } as const;
-type Mode = keyof typeof MODES;
+export const MODES = { basic: "Basic", pixelated: "Pixelated", "3d": "3D pixelated" } as const;
+export type Mode = keyof typeof MODES;
+/** Panning with the keys in edit mode, in screen pixels per millisecond. */
+const PAN_SPEED = 0.7;
 const MODE_KEY = "vs-view-mode";
 
 const KEYS: Record<string, [number, number]> = {
@@ -39,18 +42,16 @@ export class MapView {
   private ctx = this.canvas.getContext("2d")!;
   private minimap = document.createElement("canvas");
   private status = document.createElement("div");
-  private editButton = document.createElement("button");
   private panel: EditPanel;
-  private menu = document.createElement("div");
+  private bar: MapBar;
   private palette = new Palette(() => this.renderPanels());
   private look: LookPanel;
   private pixels = new PixelRenderer();
   /** File of the tileset shown or being loaded, null for the default, undefined for none yet. */
   private shownTileset: string | null | undefined;
   private flashing: ReturnType<typeof setTimeout> | undefined;
-  private mode: Mode = "basic";
-  private modeButtons = new Map<Mode, HTMLButtonElement>();
-  /** Edit tools, shown in the sidebar in place of the people list. */
+  mode: Mode = "basic";
+  /** Everything but the people list, shown in the sidebar in its place. */
   private tools = document.createElement("div");
 
   private open = false;
@@ -59,11 +60,28 @@ export class MapView {
   private offset: Point = { x: 0, y: 0 };
   private held = new Set<string>();
   private drag: Drag | null = null;
+  /** Mouse button that started the drag. */
+  private button = 0;
   private hover: Point | null = null;
-  editing = false;
+  /** Space is down: dragging moves the map, whatever the tool. */
+  private space = false;
+  private overMap = false;
+  private lastFrame = 0;
+  tab: Tab = "people";
+  tool: Tool = "move";
   selected: string | null = null;
   /** Channel picked in the edit panel, waiting to be drawn. */
   placing: { channel: string; name: string } | null = null;
+
+  get editing() {
+    return this.tab === "edit";
+  }
+  get painting() {
+    return !!this.palette.brush;
+  }
+  get tileset() {
+    return this.pixels.tileset;
+  }
 
   /** `root` is the view container the sidebar already shows and hides. */
   constructor(
@@ -77,67 +95,13 @@ export class MapView {
     this.minimap.width = this.minimap.height = 160;
     this.status.className = "vs-status";
 
-    const toolbar = document.createElement("div");
-    toolbar.className = "vs-toolbar";
-    const btn = (label: string, title: string, fn: () => void) => {
-      const b = document.createElement("button");
-      b.className = "vs-btn";
-      b.textContent = label;
-      b.title = title;
-      b.addEventListener("click", fn);
-      toolbar.append(b);
-      return b;
-    };
-    btn("−", "Zoom out", () => this.setZoom(this.zoom / 1.25));
-    btn("+", "Zoom in", () => this.setZoom(this.zoom * 1.25));
-    btn("⌖", "Center on me", () => this.recenter());
-    this.editButton = btn("Edit", "Edit the map, or change how it looks", () => this.toggleMenu());
-    this.menu.className = "vs-menu";
-    const item = (label: string, fn: () => void) => {
-      const b = document.createElement("button");
-      b.textContent = label;
-      b.addEventListener("click", () => {
-        this.toggleMenu(false);
-        fn();
-      });
-      this.menu.append(b);
-    };
-    const look = (tab: LookTab) => () => {
-      this.setEditing(false);
-      if (this.mode === "basic") this.setMode("3d"); // the basic map has neither
-      this.look.show(tab);
-    };
-    item("Edit map", () => this.setEditing(true));
-    item("Change tileset", look("tileset"));
-    item("Change avatar", look("avatar"));
-    const modes = document.createElement("div");
-    modes.className = "vs-modes";
-    const change = document.createElement("button");
-    change.textContent = "Change view mode";
-    change.addEventListener("click", () => modes.classList.toggle("vs-open"));
-    for (const [mode, label] of Object.entries(MODES) as [Mode, string][]) {
-      const b = document.createElement("button");
-      b.textContent = label;
-      b.addEventListener("click", () => {
-        this.toggleMenu(false);
-        this.setMode(mode);
-      });
-      this.modeButtons.set(mode, b);
-      modes.append(b);
-    }
-    this.menu.append(change, modes);
-    toolbar.append(this.menu);
-    window.addEventListener("pointerdown", (e) => {
-      const t = e.target as Node;
-      if (!this.menu.contains(t) && !this.editButton.contains(t)) this.toggleMenu(false);
-    });
-
+    this.bar = new MapBar(this);
     this.panel = new EditPanel(app, this);
-    this.look = new LookPanel(app, () => this.pixels.tileset, () => this.renderPanels());
-    this.root.replaceChildren(this.canvas, this.status, toolbar, this.minimap);
+    this.look = new LookPanel(app, this);
+    this.root.replaceChildren(this.canvas, this.status, this.minimap);
     this.tools.className = "vs-tools";
     this.tools.append(this.panel.el, this.palette.el, this.look.el);
-    this.sidebar.append(this.tools);
+    this.sidebar.append(this.bar.el, this.tools);
     const saved = localStorage.getItem(MODE_KEY) as Mode | null;
     this.setMode(saved && saved in MODES ? saved : "basic");
 
@@ -149,27 +113,40 @@ export class MapView {
     requestAnimationFrame(this.frame);
   }
 
-  private toggleMenu(open = !this.menu.classList.contains("vs-open")) {
-    this.menu.classList.toggle("vs-open", open);
-    this.editButton.classList.toggle("vs-on", open || this.editing);
-  }
-
-  private setMode(mode: Mode) {
+  setMode(mode: Mode) {
     this.mode = mode;
     localStorage.setItem(MODE_KEY, mode);
-    for (const [m, b] of this.modeButtons) b.classList.toggle("vs-on", m === mode);
     void this.updateTileset();
-    if (mode === "basic") {
-      this.palette.brush = null;
-      this.look.show(null);
-    }
+    if (mode === "basic" && usesTiles(this.tool)) this.setTool("move");
+    else this.renderPanels();
+  }
+
+  /** Opens a tab of the sidebar. */
+  show(tab: Tab) {
+    if (tab === this.tab) return;
+    this.tab = tab;
+    this.held.clear();
+    this.look.clearMessage();
+    this.tools.scrollTop = 0;
+    void this.updateTileset();
+    this.setTool("move");
+  }
+
+  setTool(tool: Tool) {
+    this.tool = tool;
+    this.palette.brush = tool === "erase" ? { kind: "erase" } : null;
+    this.selected = null;
+    this.placing = null;
+    this.drag = null;
     this.renderPanels();
   }
 
   /** Loads the workspace's tileset if it isn't the one shown. */
   private async updateTileset() {
     const wanted = this.app.store.tileset;
-    if (this.mode === "basic" || !this.app.ready || this.shownTileset === wanted) return;
+    // The basic map has no tiles, but the Avatar and View tabs show the tileset.
+    const needed = this.mode !== "basic" || this.tab === "avatar" || this.tab === "view";
+    if (!needed || !this.app.ready || this.shownTileset === wanted) return;
     this.shownTileset = wanted;
     try {
       const tileset = wanted ? await openTileset(await this.app.api.downloadFile(wanted)) : await loadDefault();
@@ -189,9 +166,11 @@ export class MapView {
   }
 
   private renderPanels() {
-    this.palette.render(this.pixels.tileset, this.editing && this.mode !== "basic");
+    this.bar.render();
+    this.panel.render();
+    this.palette.render(this.tileset, this.editing ? this.tool : null);
     this.look.render();
-    this.sidebar.classList.toggle("vs-tools-open", this.editing || !!this.look.tab);
+    this.sidebar.classList.toggle("vs-tools-open", this.tab !== "people");
   }
 
   /** Drop any manual pan and follow my avatar again. */
@@ -202,25 +181,15 @@ export class MapView {
   setOpen(open: boolean) {
     this.open = open;
     this.held.clear();
+    this.space = false;
     if (open) {
       this.root.classList.toggle("vs-dark", isDarkTheme());
       this.canvas.focus();
-    } else this.setEditing(false);
+    } else this.show("people");
   }
 
-  setEditing(on: boolean) {
-    this.editing = on;
-    this.toggleMenu(false);
-    this.canvas.classList.toggle("vs-edit", on);
-    if (on) this.look.show(null);
-    else {
-      this.palette.brush = null;
-      this.selected = null;
-      this.placing = null;
-      this.drag = null;
-    }
-    this.panel.render();
-    this.renderPanels();
+  zoomBy(factor: number) {
+    this.setZoom(this.zoom * factor);
   }
 
   private setZoom(z: number) {
@@ -283,14 +252,24 @@ export class MapView {
       "keydown",
       (e) => {
         if (!this.open || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.key === "Escape" && this.menu.classList.contains("vs-open")) return this.toggleMenu(false);
-        if (e.key === "Escape" && this.editing) return this.setEditing(false);
+        if (e.key === "Escape" && this.tab !== "people") {
+          if (this.tool === "move") this.show("people");
+          else this.setTool("move");
+          return;
+        }
+        // Over the map only, so that Space still presses the sidebar's buttons.
+        if (e.code === "Space" && this.editing && (this.space || this.overMap)) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.space = true;
+          return;
+        }
         if (!(e.code in KEYS)) return;
         // Keep Slack from handling our movement keys.
         e.preventDefault();
         e.stopPropagation();
         this.held.add(e.code);
-        this.offset = { x: 0, y: 0 };
+        if (!this.editing) this.offset = { x: 0, y: 0 };
       },
       true,
     );
@@ -298,16 +277,24 @@ export class MapView {
       "keyup",
       (e) => {
         if (this.held.delete(e.code)) e.stopPropagation();
+        if (e.code === "Space" && this.space) {
+          this.space = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
       },
       true,
     );
-    window.addEventListener("blur", () => this.held.clear());
+    window.addEventListener("blur", () => {
+      this.held.clear();
+      this.space = false;
+    });
 
     this.canvas.addEventListener(
       "wheel",
       (e) => {
         e.preventDefault();
-        this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+        this.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
       },
       { passive: false },
     );
@@ -330,10 +317,13 @@ export class MapView {
   }
 
   private onMouseDown(e: MouseEvent) {
-    if (e.button !== 0) return;
+    // The middle button always moves the map.
+    if (e.button !== 0 && e.button !== 1) return;
+    e.preventDefault();
     this.canvas.focus();
+    this.button = e.button;
     const t = this.tileAt(e.clientX, e.clientY);
-    if (this.editing) {
+    if (this.editing && e.button === 0 && !this.space) {
       if (this.palette.brush) {
         this.drag = { kind: "paint", last: t };
         this.paint(t);
@@ -344,26 +334,43 @@ export class MapView {
         this.drag = { kind: "draw-area", ...this.placing, start: t, rect };
         return;
       }
-      const area = this.app.store.areaAt(t);
-      const editable = area && (area.kind === "channel" || area.key === this.app.me || area.temp);
-      if (area && editable) {
-        this.selected = area.key;
-        this.panel.render();
+      const area = this.selectedAt(t);
+      if (area) {
         const r = area.rect;
-        const corner = area.kind === "channel" && t.x === r.x + r.w - 1 && t.y === r.y + r.h - 1;
-        this.drag = corner
+        this.drag = isCorner(area, t)
           ? { kind: "resize-area", area, rect: { ...r } }
           : { kind: "move-area", area, grab: { x: t.x - r.x, y: t.y - r.y }, rect: { ...r } };
         return;
       }
-      this.selected = null;
-      this.panel.render();
     }
     this.drag = { kind: "pan", start: { x: e.clientX, y: e.clientY }, offset: { ...this.offset }, moved: false };
   }
 
+  /** The area at a tile, if it can be edited. */
+  private editableAt(t: Point): Area | undefined {
+    const area = this.app.store.areaAt(t);
+    return area && (area.kind === "channel" || area.key === this.app.me || area.temp) ? area : undefined;
+  }
+
+  /** The same, if it is the selected one: only that one moves, so dragging anywhere else moves the map. */
+  private selectedAt(t: Point): Area | undefined {
+    const area = this.editableAt(t);
+    return area?.key === this.selected ? area : undefined;
+  }
+
+  private cursor(): string {
+    if (this.drag?.kind === "pan" && (this.editing || this.drag.moved)) return "grabbing";
+    if (!this.editing) return "";
+    if (this.space) return "grab";
+    if (this.palette.brush || this.placing) return "crosshair";
+    const area = this.hover && this.selectedAt(this.hover);
+    if (!area) return "grab";
+    return isCorner(area, this.hover!) ? "nwse-resize" : "move";
+  }
+
   private onMouseMove(e: MouseEvent) {
     if (!this.open) return;
+    this.overMap = e.target === this.canvas;
     const t = this.tileAt(e.clientX, e.clientY);
     this.hover = t;
     const d = this.drag;
@@ -393,12 +400,18 @@ export class MapView {
   }
 
   private onMouseUp(e: MouseEvent) {
+    if (e.button !== this.button) return;
     const d = this.drag;
     this.drag = null;
     if (!d || !this.open) return;
     const save = (p: Promise<unknown>) => p.catch((err: Error) => this.flash(err.message));
     if (d.kind === "pan") {
-      if (!d.moved && !this.editing) {
+      if (d.moved || e.button !== 0) return;
+      if (this.editing) {
+        if (this.tool !== "move" || this.space) return;
+        this.selected = this.editableAt(this.tileAt(e.clientX, e.clientY))?.key ?? null;
+        this.panel.render();
+      } else {
         this.offset = { x: 0, y: 0 };
         this.app.walkTo(this.wallAt(e.clientX, e.clientY) ?? this.tileAt(e.clientX, e.clientY));
       }
@@ -407,7 +420,7 @@ export class MapView {
       if (same) return;
       void save(this.app.saveArea(d.area.key, d.rect));
     } else if (d.kind === "draw-area") {
-      this.placing = null;
+      this.setTool("move");
       this.selected = d.channel;
       void save(this.app.saveArea(d.channel, d.rect, d.name)).then(() => this.panel.render());
       this.panel.render();
@@ -449,7 +462,10 @@ export class MapView {
     if (!this.open) return;
 
     // Held keys: one step at a time; the app ignores steps while one is in progress.
-    if (this.held.size > 0 && !this.editing) {
+    // In edit mode they move the map instead.
+    const elapsed = Math.min(50, now - this.lastFrame);
+    this.lastFrame = now;
+    if (this.held.size > 0) {
       let dx = 0;
       let dy = 0;
       for (const code of this.held) {
@@ -457,8 +473,12 @@ export class MapView {
         dx += x;
         dy += y;
       }
-      if (dx || dy) this.app.step(Math.sign(dx), Math.sign(dy));
+      if (this.editing) {
+        const by = (PAN_SPEED * elapsed) / this.scale;
+        this.offset = { x: this.offset.x + Math.sign(dx) * by, y: this.offset.y + Math.sign(dy) * by };
+      } else if (dx || dy) this.app.step(Math.sign(dx), Math.sign(dy));
     }
+    this.canvas.style.cursor = this.cursor();
 
     const dpr = window.devicePixelRatio || 1;
     const w = this.canvas.clientWidth;
@@ -500,7 +520,7 @@ export class MapView {
     if (pixelated) {
       const people = online.map(([user, motion]) => ({ motion, avatar: this.app.avatarOf(user), speaking: speaking.has(user) }));
       try {
-        if (tilted) this.pixels.draw3D(ctx, this.app.layout, people, cam as TiltedCamera, dpr, now, this.editing);
+        if (tilted) this.pixels.draw3D(ctx, this.app.layout, people, cam as TiltedCamera, dpr, now);
         else this.pixels.draw2D(ctx, this.app.layout, people, this.center(now), s, w, h, dpr, now);
       } catch (e) {
         this.setMode(tilted ? "pixelated" : "basic");
@@ -589,7 +609,7 @@ export class MapView {
   private drawBrush(cam: Camera) {
     const brush = this.palette.brush;
     const at = this.hover;
-    if (!this.editing || !brush || !at) return;
+    if (!this.editing || !brush || !at || this.space || this.drag?.kind === "pan") return;
     const { layout } = this.app;
     const o = brush.kind === "objects" ? objects.get(brush.id) : undefined;
     const covered = o ? { x: at.x, y: at.y - o.h + 1, w: o.w, h: o.h } : { ...at, w: 1, h: 1 };
@@ -714,6 +734,9 @@ export class MapView {
     ctx.strokeRect((cam.x - viewW / 2) * k, (cam.y - viewH / 2) * k, viewW * k, viewH * k);
   }
 }
+
+/** The tile that resizes an area when dragged. */
+const isCorner = ({ kind, rect: r }: Area, t: Point) => kind === "channel" && t.x === r.x + r.w - 1 && t.y === r.y + r.h - 1;
 
 function hexAlpha(hex: string, a: number) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);

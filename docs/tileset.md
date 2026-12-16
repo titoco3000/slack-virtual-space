@@ -27,7 +27,7 @@ avatars/0-person1_a.png
 Only the number before the first `-` counts. The rest of the name is for you. All pictures are PNGs
 with transparency, and one map tile is 16×16 pixels.
 
-Upload the zip with **Edit > Change tileset** on the map. It replaces the tileset, avatars included,
+Upload the zip with **Upload (.zip)**, in the **View** tab of the map's sidebar. It replaces the tileset, avatars included,
 **for the whole workspace**. Anyone can change it, and the newest one counts. The zip (up to 10 MB) is
 shared as a file in `#virtual-space`, and a `TILESET <file>` message there points to it. To check a folder against most of these rules, run
 `TILESET=<folder> bun test test/tileset.test.ts`.
@@ -92,7 +92,7 @@ tile is 16 units wide. x goes right, y up, z towards the viewer.
 - **Floors** lie flat on the ground. Indoor floors (`raised` in `tiles.json`) get a step down to
   the grass outside, if they are 16×16. The others have edges of their own.
 - **Walls** are blocks 48 units high: the picture is stretched over each open side, and the top has the
-  `wallTop` color. While someone edits the map, they see low walls.
+  `wallTop` color.
 - **Avatars** are pictures that face the camera.
 - **Furniture** is a picture that faces the camera, with a shadow made from it, or a **3D model**.
 

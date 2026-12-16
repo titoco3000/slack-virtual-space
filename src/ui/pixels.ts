@@ -12,8 +12,6 @@ import { GroundPicture, SHADOW } from "./ground";
 import type { Tileset } from "./tileset";
 
 export const WALL_HEIGHT = 48;
-/** Low while editing, to see and reach the tiles behind. */
-const WALL_HEIGHT_EDITING = 10;
 /** Sides of walls are a bit darker, so corners stay visible. */
 const SIDE_LIGHT = 0.8;
 /** In 2D: how thick walls look from above, in pixels. */
@@ -55,7 +53,7 @@ class Scene {
   /** Rows of the ground to upload again, null for all. */
   staleRows: Set<number> | null = null;
   walls: Part[] = [];
-  wallsKey = "";
+  wallsVersion = -1;
 
   constructor(
     readonly painter: Painter,
@@ -108,10 +106,10 @@ class Scene {
   }
 
   /** A wall tile is a block: its top has one color, and its open sides show the picture. */
-  updateWalls(layout: Layout, height: number) {
-    const key = `${layout.version} ${height}`;
-    if (key === this.wallsKey) return;
-    this.wallsKey = key;
+  updateWalls(layout: Layout) {
+    if (layout.version === this.wallsVersion) return;
+    this.wallsVersion = layout.version;
+    const height = WALL_HEIGHT;
     for (const w of this.walls) this.painter.deleteMesh(w.mesh);
     const top: number[] = [];
     const sides = new Map<number, number[]>();
@@ -251,7 +249,7 @@ export class PixelRenderer {
       if (pose.height > 0 && !p.speaking) continue;
       ctx.fillStyle = p.speaking ? "rgba(43,172,118,.7)" : SHADOW;
       ctx.beginPath();
-      ctx.ellipse(left + pose.x * k, top + pose.z * k + 6.5 * k, 6 * k, 2.5 * k, 0, 0, Math.PI * 2);
+      ctx.ellipse(left + pose.x * k, top + pose.z * k + 5.5 * k, 6 * k, 2.5 * k, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -308,7 +306,7 @@ export class PixelRenderer {
   }
 
   /** Throws if the browser can't do 3D. */
-  draw3D(ctx: CanvasRenderingContext2D, layout: Layout, people: Person[], camera: TiltedCamera, dpr: number, now: number, editing: boolean) {
+  draw3D(ctx: CanvasRenderingContext2D, layout: Layout, people: Person[], camera: TiltedCamera, dpr: number, now: number) {
     const set = this.tileset;
     if (!set) return;
     if (!this.scene || this.scene.set !== set || this.scene.painter.gl.isContextLost()) {
@@ -321,7 +319,7 @@ export class PixelRenderer {
     const { painter } = scene;
     this.updateGround(layout, set);
     this.uploadGround(scene);
-    scene.updateWalls(layout, editing ? WALL_HEIGHT_EDITING : WALL_HEIGHT);
+    scene.updateWalls(layout);
 
     painter.begin(camera, dpr);
     painter.depth(false);
@@ -346,10 +344,11 @@ export class PixelRenderer {
     }
     for (const t of things) for (const p of t.model.shadow) painter.draw(p.mesh, p.texture, t.at, { alpha: p.alpha });
 
+    // Around the feet, which are at z + 6: reaching past them would look like floating.
     const shown = people.map((p) => this.pose(layout, p, now)).sort((p, q) => p.z - q.z);
     for (const p of shown) {
       if (p.height > 0) continue; // sitting
-      painter.draw(scene.blobMesh, p.speaking ? scene.speaking : scene.shadow, [p.x, 0, p.z + 5], { alpha: p.speaking ? 0.7 : 0.28 });
+      painter.draw(scene.blobMesh, p.speaking ? scene.speaking : scene.shadow, [p.x, 0, p.z + 3], { alpha: p.speaking ? 0.7 : 0.28 });
     }
 
     painter.depth(true);
